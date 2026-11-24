@@ -6,6 +6,14 @@ The sections below `## 1.18.5` are the upstream Rodin Essential release
 history, kept verbatim as the record of the project this tree is a port of.
 The port's own changes are at the top.
 
+## 1.23.18 — Sirius
+### Changed
+- The FPS overlay requests a light snapshot: only the frame reading and the
+  four values the chip prints, instead of the full recorder sample on every
+  poll. The hidden overlay also slows its poll rate.
+- The overlay app picker has a Clear action for removing every selection at
+  once.
+
 ## 1.23.17
 ### Added
 - FPS overlay: the chip now shows FPS, CPU, GPU, RAM and battery on one
