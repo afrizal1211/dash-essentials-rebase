@@ -6,6 +6,15 @@ The sections below `## 1.18.5` are the upstream Rodin Essential release
 history, kept verbatim as the record of the project this tree is a port of.
 The port's own changes are at the top.
 
+## 1.23.19 — Deneb
+### Added
+- A signature-protected bridge lets the separate Dash Game Space app apply
+  per-game profiles, overlay controls and hardware settings through Dash
+  Essential. Both apps must be signed with the same release key.
+- Bounded privileged commands for Wi-Fi, Bluetooth, brightness, volume and
+  per-session touch injection from Game Space. Overrides are restored when
+  the session ends or its lease expires.
+
 ## 1.23.18 — Canopus
 ### Changed
 - The FPS overlay requests a light snapshot: only the frame reading and the
