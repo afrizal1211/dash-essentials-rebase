@@ -78,7 +78,8 @@ Observed design language:
 - Full import/export and the new privileged commands ask for confirmation in
   Dash's own UI before the bridge executes them.
 - Game Space package: `com.nrsqxw.dashgamespace` (builder call).
-- New app lives in `game-space/` in this repository (builder call).
+- Game Space lives in its own GitHub repository `afrizal1211/dash-game-space`
+  (owner decision 2026-11-24). This repo owns only the Dash bridge/daemon side.
 
 ## Approaches
 
