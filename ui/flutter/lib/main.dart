@@ -738,6 +738,10 @@ class _DashShellState extends State<DashShell>
             ),
             actions: <Widget>[
               TextButton(
+                onPressed: () => setDialogState(selected.clear),
+                child: const Text('Clear'),
+              ),
+              TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: const Text('Cancel'),
               ),

@@ -35,6 +35,19 @@ void main() {
     expect(old.fpsOverlayAutoPackages, isEmpty);
   });
 
+  test('clearing the selection keeps auto-show armed', () {
+    const DashAppearanceConfig defaults = DashAppearanceConfig.defaults();
+    final DashAppearanceConfig armed = defaults.copyWith(
+      fpsOverlayAutoOnly: true,
+      fpsOverlayAutoPackages: const <String>['com.game.one'],
+    );
+    final DashAppearanceConfig cleared = armed.copyWith(
+      fpsOverlayAutoPackages: const <String>[],
+    );
+    expect(cleared.fpsOverlayAutoOnly, isTrue);
+    expect(cleared.fpsOverlayAutoPackages, isEmpty);
+  });
+
   test('non-string package entries are dropped', () {
     const DashAppearanceConfig defaults = DashAppearanceConfig.defaults();
     final Map<String, Object?> raw = defaults.toJson()
