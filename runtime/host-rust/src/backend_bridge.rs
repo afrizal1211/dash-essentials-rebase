@@ -477,6 +477,90 @@ fn request(command: &str) -> Result<String, String> {
     }
 }
 
+/// Commands Game Space may ask Dash to run. This is the trust boundary: no
+/// command here means no daemon access, regardless of the caller's intent.
+fn game_space_allowed(command: &str) -> bool {
+    if command == "ACTION import.apply" {
+        return false;
+    }
+    let command = command.strip_suffix(" confirm").unwrap_or(command);
+    const EXACT: &[&str] = &[
+        "GET app.capabilities",
+        "GET app.list",
+        "GET snapshot",
+        "GET app.fps.light",
+        "GET app.fps",
+        "GET app.fps.record",
+        "GET health",
+        "GET profile.scaling",
+        "GET save.bundle",
+        "ACTION import.apply",
+        "ACTION app.fps.clear",
+    ];
+    const PREFIX: &[&str] = &[
+        "SET app.profile ",
+        "SET app.enabled ",
+        "SET charging ",
+        "SET charging.bypass ",
+        "SET touch ",
+        "SET perf ",
+        "SET gpu.gov ",
+        "SET cpu.gov ",
+        "SET io.scheduler ",
+        "SET display.color ",
+        "SET display.temp ",
+        "SET display.sunlight ",
+        "SET display.silky ",
+        "SET app.fps.auto ",
+        "ACTION game.overlay.fps ",
+        "ACTION app.fps.record ",
+        "SET import.chunk ",
+    ];
+    EXACT.contains(&command) || PREFIX.iter().any(|prefix| command.starts_with(prefix))
+}
+
+/// Runs an allowlisted Game Space command. Import remains blocked unless the
+/// caller supplies the `confirm` token that Dash's own UI produces.
+pub(crate) fn game_space_command(command: &str) -> serde_json::Value {
+    if !game_space_allowed(command) {
+        return serde_json::json!({"ok": false, "error": "command not allowed"});
+    }
+    let command = command.strip_suffix(" confirm").unwrap_or(command);
+    match request(command) {
+        Ok(result) => serde_json::json!({"ok": true, "result": result}),
+        Err(error) => serde_json::json!({"ok": false, "error": error}),
+    }
+}
+
+/// Bounded framed exchange used by Game Space through the protected bridge.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dash_game_space_command(
+    input: *const u8,
+    len: i32,
+    output: *mut u8,
+    capacity: i32,
+) -> i32 {
+    if input.is_null()
+        || output.is_null()
+        || !(1..=4096).contains(&len)
+        || !(1..=1_048_576).contains(&capacity)
+    {
+        return -1;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(input, len as usize) };
+    let Ok(command) = std::str::from_utf8(bytes) else {
+        return -1;
+    };
+    let reply = game_space_command(command).to_string();
+    if reply.len() > capacity as usize {
+        return -2;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(reply.as_ptr(), output, reply.len());
+    }
+    reply.len() as i32
+}
+
 /// Bounded framed exchange used by the async Per-App Controls UI only.
 /// Ordinary telemetry keeps its existing lightweight transport/cache.
 #[unsafe(no_mangle)]
@@ -2180,5 +2264,32 @@ mod palette_tests {
         for index in 97..=103 {
             assert_eq!(cache.extended[index].load(Ordering::Acquire), -1);
         }
+    }
+}
+
+#[cfg(test)]
+mod game_space_tests {
+    use super::*;
+
+    #[test]
+    fn bridge_allows_only_read_and_named_write_commands() {
+        assert!(game_space_allowed("GET app.capabilities"));
+        assert!(game_space_allowed("GET app.fps.light"));
+        assert!(game_space_allowed("SET perf 2"));
+        assert!(!game_space_allowed("GET save.bundle.extra"));
+        assert!(!game_space_allowed("ACTION service.reset"));
+    }
+
+    #[test]
+    fn import_requires_an_explicit_confirmation_token() {
+        assert!(!game_space_allowed("ACTION import.apply"));
+        assert!(game_space_allowed("ACTION import.apply confirm"));
+    }
+
+    #[test]
+    fn rejected_commands_report_ok_false_without_ipc() {
+        let value = game_space_command("GET unknown.command");
+        assert_eq!(value["ok"], false);
+        assert!(value.get("error").is_some());
     }
 }

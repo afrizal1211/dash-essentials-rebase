@@ -2,8 +2,10 @@ package io.github.neeschal.dashessential;
 
 import android.Manifest;
 import android.app.NativeActivity;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -38,9 +40,18 @@ public final class DashActivity extends NativeActivity {
     private static native void nativeBack(int phase, float progress, int edge);
     private static native void nativeOpenBypassSettings();
     private static native void nativeBackupResult(int code, byte[] data);
+    private static native String nativeGameSpaceCommand(String command);
 
     private static final int BACKUP_REQUEST = 0x100;
     private static final int BACKUP_LIMIT = 4 * 1024 * 1024;
+
+    /** Signature-protected command bridge. No UI is foregrounded. */
+    public static final class GameSpaceBridge extends BroadcastReceiver {
+        @Override public void onReceive(Context context, Intent intent) {
+            setResultCode(-1);
+            setResultData(nativeGameSpaceCommand(intent.getStringExtra("cmd")));
+        }
+    }
 
     @Override protected void onCreate(Bundle state) {
         current = this;

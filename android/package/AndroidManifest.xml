@@ -24,6 +24,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <permission
+        android:name="io.github.neeschal.dashessential.permission.BIND_GAME_SPACE"
+        android:protectionLevel="signature" />
+
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -34,6 +38,15 @@
         android:hasCode="true"
         android:label="Dash Essential"
         android:supportsRtl="true">
+
+        <receiver
+            android:name=".DashActivity$GameSpaceBridge"
+            android:exported="true"
+            android:permission="io.github.neeschal.dashessential.permission.BIND_GAME_SPACE">
+            <intent-filter>
+                <action android:name="io.github.neeschal.dashessential.GAME_SPACE_BRIDGE" />
+            </intent-filter>
+        </receiver>
 
         <activity
             android:name=".DashActivity"

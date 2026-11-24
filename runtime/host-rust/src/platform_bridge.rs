@@ -2,7 +2,7 @@
 //! work on Android's main thread. NEESCHAL's rule: report state, don't invent it.
 use jni::{
     JNIEnv,
-    objects::{JClass, JObject, JValue},
+    objects::{JClass, JObject, JString, JValue},
     sys::{jboolean, jfloat, jint, jlong, jstring},
 };
 use std::sync::{
@@ -195,6 +195,27 @@ pub extern "system" fn Java_io_github_neeschal_dashessential_FpsOverlayService_n
         Err(_) => std::ptr::null_mut(),
     }
 }
+/// Invoked by DashActivity's signature-protected ordered broadcast receiver.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_neeschal_dashessential_DashActivity_nativeGameSpaceCommand(
+    mut env: JNIEnv,
+    _: JClass,
+    command: jstring,
+) -> jstring {
+    if command.is_null() {
+        return std::ptr::null_mut();
+    }
+    let text = unsafe { JString::from_raw(command) };
+    let command = env
+        .get_string(&text)
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let reply = super::backend_bridge::game_space_command(&command).to_string();
+    env.new_string(reply)
+        .map(|value| value.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 pub fn refresh_back() {
     let Some(activity) = ACTIVITY.get() else {
         return;

@@ -19,8 +19,6 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.Spannable;
-import android.text.SpannableStringBuilder;
 import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -124,7 +122,6 @@ public final class FpsOverlayService extends Service {
     /** One daemon snapshot: the frame reading, the sensors, the package. */
     private static native String nativeSnapshot();
 
-    private static final int SPAN = Spannable.SPAN_EXCLUSIVE_EXCLUSIVE;
 
     private final Runnable sample = new Runnable() {
         @Override public void run() {
@@ -240,7 +237,7 @@ public final class FpsOverlayService extends Service {
             .putBoolean(KEY_PER_GAME, perGame)
             .apply();
         FpsOverlayService live = current;
-        if (live != null) live.main.post(live::reloadStyle);
+        if (live != null) live.main.post(() -> { live.loadConfig(); live.applyStyle(); });
     }
 
     /**
@@ -254,12 +251,6 @@ public final class FpsOverlayService extends Service {
             .putBoolean(KEY_AUTO_ONLY, autoOnly)
             .putString(KEY_AUTO_PACKAGES, packagesCsv)
             .apply();
-    }
-
-    /** Drains a changed config into the visible chip without restarting it. */
-    private void reloadStyle() {
-        loadConfig();
-        applyStyle();
     }
 
     private void loadConfig() {
@@ -501,39 +492,28 @@ public final class FpsOverlayService extends Service {
      * sensors and the package are smaller supporting lines. A field the ROM
      * does not expose is omitted rather than printed as a fake zero.
      */
-    private static void metric(StringBuilder out, String label, int value) {
-        if (out.length() > 0) out.append(" \u00b7 ");
-        out.append(label).append(' ').append(value).append('%');
-    }
     private static void render(TextView view, String payload) {
         long scaled = 0;
         String metrics = "";
         try {
             JSONObject snapshot = new JSONObject(payload == null ? "{}" : payload);
             scaled = Math.round(snapshot.optDouble("fps", 0.0) * 100.0);
-            StringBuilder m = new StringBuilder();
-            if (snapshot.has("cpuLoad")) metric(m, "CPU", snapshot.optInt("cpuLoad"));
-            if (snapshot.has("gpuUtil")) metric(m, "GPU", snapshot.optInt("gpuUtil"));
+            String m = "";
+            if (snapshot.has("cpuLoad")) m = "CPU " + snapshot.optInt("cpuLoad") + '%';
+            if (snapshot.has("gpuUtil")) m += " \u00b7 GPU " + snapshot.optInt("gpuUtil") + '%';
             if (snapshot.has("ramUsedMb") && snapshot.has("ramTotalMb")
                     && snapshot.optInt("ramTotalMb") > 0) {
-                metric(m, "RAM", Math.round(snapshot.optInt("ramUsedMb") * 100f
-                    / snapshot.optInt("ramTotalMb")));
+                m += " \u00b7 RAM " + Math.round(snapshot.optInt("ramUsedMb") * 100f
+                    / snapshot.optInt("ramTotalMb")) + '%';
             }
-            if (snapshot.has("batteryLevel")) metric(m, "BAT", snapshot.optInt("batteryLevel"));
-            metrics = m.toString();
+            if (snapshot.has("batteryLevel")) m += " \u00b7 BAT " + snapshot.optInt("batteryLevel") + '%';
+            metrics = m;
         } catch (JSONException malformed) {
             // A daemon that is away answers "{}"; the chip shows a dash.
         }
-        SpannableStringBuilder text = new SpannableStringBuilder();
-        text.append(scaled > 0
-            ? Math.round(scaled / 100.0) + " FPS" : "FPS \u2014");
-        text.setSpan(new RelativeSizeSpan(1.35f), 0, text.length(), SPAN);
-        if (!metrics.isEmpty()) {
-            text.append(" \u00b7 ");
-            int detailStart = text.length();
-            text.append(metrics);
-            text.setSpan(new RelativeSizeSpan(0.68f), detailStart, text.length(), SPAN);
-        }
+        String text = scaled > 0
+            ? Math.round(scaled / 100.0) + " FPS" : "FPS \u2014";
+        if (!metrics.isEmpty()) text += " \u00b7 " + metrics;
         view.setText(text);
     }
 
