@@ -1308,6 +1308,7 @@ pub(super) fn is_command(cmd: &str) -> bool {
         || cmd == "GET app.capabilities"
         || cmd == "GET app.list"
         || cmd == "GET app.fps"
+        || cmd == "GET app.fps.light"
         || cmd == "GET app.fps.record"
         || cmd == "GET app.fps.sessions"
         || cmd.starts_with("SET app.fps.record ")
@@ -1329,6 +1330,11 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
         // never wait behind a profile transition. The snapshot carries the
         // frame reading plus the sensors the overlay prints beside it.
         return Ok(super::foreground_fps::overlay_json());
+    }
+    if cmd == "GET app.fps.light" {
+        // Same lock-free path as the full snapshot; only the sensor read is
+        // smaller. A hidden overlay still polls this twice a second.
+        return Ok(super::foreground_fps::overlay_json_light());
     }
     // Recording never touches the per-app runtime, so it is served before the
     // runtime lock: a settings poll or a toggle must not wait for a profile
@@ -2240,6 +2246,14 @@ mod tests {
         publish_owned(0);
         assert!(global_may_write_gpu());
         assert!(!owns_gpu());
+    }
+
+    #[test]
+    fn foreground_fps_light_is_a_supported_command() {
+        assert!(is_command("GET app.fps.light"));
+        let value = command("GET app.fps.light").expect("reading");
+        assert!(value.get("valid").and_then(Value::as_bool).is_some());
+        assert!(value.get("package").is_some());
     }
 
     #[test]

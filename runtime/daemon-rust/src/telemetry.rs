@@ -398,6 +398,21 @@ pub(super) fn sample(package: Option<&str>) -> Telemetry {
     }
 }
 
+/// Only the sensors the one-line overlay prints. The full `sample` reads
+/// dozens of sysfs nodes; the overlay polls twice a second and needs four
+/// values, so it uses this path instead of charging the IPC thread for
+/// metrics nobody renders.
+pub(super) fn light_sample() -> Telemetry {
+    let memory = memory();
+    Telemetry {
+        cpu_load: update_cpu_load().0,
+        ram_used_mb: (memory.total_mb - memory.available_mb).max(0),
+        ram_total_mb: memory.total_mb,
+        battery_level: battery_number("capacity"),
+        ..Default::default()
+    }
+}
+
 /// Clears the CPU delta and the process cache when a recording starts, so a
 /// new session does not inherit the previous game's counters.
 pub(super) fn reset() {

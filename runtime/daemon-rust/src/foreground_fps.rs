@@ -514,6 +514,17 @@ pub(super) fn overlay_json() -> serde_json::Value {
     overlay_json_with(&reading, package.as_deref(), telemetry)
 }
 
+/// The same frame reading, but only the four sensors the chip renders. Used
+/// by the 500 ms overlay poll so it does not pay for the full recorder sample.
+pub(super) fn overlay_json_light() -> serde_json::Value {
+    let (reading, package) = read_with_package();
+    overlay_json_with(
+        &reading,
+        package.as_deref(),
+        crate::telemetry::light_sample(),
+    )
+}
+
 /// Merges one sample's sensors into the frame reading. Taking the sample as a
 /// value keeps the key contract testable without sysfs.
 fn overlay_json_with(
@@ -554,6 +565,18 @@ fn overlay_json_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_light_overlay_carries_only_the_chip_fields() {
+        let value = overlay_json_with(
+            &FpsReading::unavailable(),
+            Some("com.game"),
+            crate::telemetry::light_sample(),
+        );
+        assert_eq!(value["package"], "com.game");
+        assert!(value.get("gpuMHz").is_none());
+        assert!(value.get("cpuMHz").is_none());
+    }
 
     #[test]
     fn the_overlay_carries_every_sensor_the_sample_has() {
