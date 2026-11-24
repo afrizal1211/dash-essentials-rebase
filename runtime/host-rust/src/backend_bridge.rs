@@ -495,6 +495,7 @@ fn game_space_allowed(command: &str) -> bool {
         "GET profile.scaling",
         "GET save.bundle",
         "ACTION import.apply",
+        "ACTION game.session.release",
         "ACTION app.fps.clear",
     ];
     const PREFIX: &[&str] = &[
@@ -504,6 +505,13 @@ fn game_space_allowed(command: &str) -> bool {
         "SET charging.bypass ",
         "SET touch ",
         "SET perf ",
+        "SET system.wifi 1",
+        "SET system.wifi 0",
+        "SET system.bt 1",
+        "SET system.bt 0",
+        "SET display.brightness ",
+        "SET audio.volume ",
+        "ACTION input.inject ",
         "SET gpu.gov ",
         "SET cpu.gov ",
         "SET io.scheduler ",

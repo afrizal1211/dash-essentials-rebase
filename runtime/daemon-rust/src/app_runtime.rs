@@ -1309,6 +1309,12 @@ pub(super) fn is_command(cmd: &str) -> bool {
         || cmd == "GET app.list"
         || cmd == "GET app.fps"
         || cmd == "GET app.fps.light"
+        || cmd.starts_with("SET system.wifi ")
+        || cmd.starts_with("SET system.bt ")
+        || cmd.starts_with("SET display.brightness ")
+        || cmd.starts_with("SET audio.volume ")
+        || cmd.starts_with("ACTION input.inject ")
+        || cmd == "ACTION game.session.release"
         || cmd == "GET app.fps.record"
         || cmd == "GET app.fps.sessions"
         || cmd.starts_with("SET app.fps.record ")
@@ -1324,6 +1330,47 @@ pub(super) fn is_command(cmd: &str) -> bool {
         || cmd.starts_with("SET conditional.save ")
         || cmd.starts_with("ACTION conditional.delete ")
 }
+fn game_space_shell(program: &str, args: &[&str]) -> Result<(), String> {
+    let output = crate::run_process_with_timeout(program, args, std::time::Duration::from_secs(5))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+fn game_space_restore(command: &str) -> Result<(), String> {
+    if let Some(raw) = command.strip_prefix("SET system.wifi ") {
+        let mode = if raw == "1" { "enable" } else { "disable" };
+        return game_space_shell("/system/bin/svc", &["wifi", mode]);
+    }
+    if let Some(raw) = command.strip_prefix("SET system.bt ") {
+        let mode = if raw == "1" { "enable" } else { "disable" };
+        return game_space_shell("/system/bin/svc", &["bluetooth", mode]);
+    }
+    if let Some(raw) = command.strip_prefix("SET display.brightness ") {
+        return crate::dash_settings_put("screen_brightness", raw);
+    }
+    if let Some(raw) = command.strip_prefix("SET audio.volume ") {
+        let parts: Vec<&str> = raw.split_whitespace().collect();
+        if parts.len() != 2 {
+            return Err("invalid restore volume".into());
+        }
+        return game_space_shell(
+            "/system/bin/cmd",
+            &[
+                "media_session",
+                "volume",
+                "--stream",
+                parts[0],
+                "--set",
+                parts[1],
+            ],
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn command(cmd: &str) -> Result<Value, String> {
     if cmd == "GET app.fps" {
         // Read outside the runtime guard: an FPS poll from the overlay must
@@ -1335,6 +1382,100 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
         // Same lock-free path as the full snapshot; only the sensor read is
         // smaller. A hidden overlay still polls this twice a second.
         return Ok(super::foreground_fps::overlay_json_light());
+    }
+    if cmd == "ACTION game.session.release" {
+        let restore = {
+            let mut session = crate::game_space_session()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let commands = session.release_commands();
+            *session = crate::GameSpaceSession::default();
+            commands
+        };
+        for restore_command in restore {
+            let _ = game_space_restore(&restore_command);
+        }
+        return Ok(serde_json::json!({"released": true}));
+    }
+    if let Some(raw) = cmd.strip_prefix("SET system.wifi ") {
+        let enabled = match raw {
+            "1" => true,
+            "0" => false,
+            _ => return Err("invalid Wi-Fi switch".into()),
+        };
+        game_space_shell(
+            "/system/bin/svc",
+            &["wifi", if enabled { "enable" } else { "disable" }],
+        )?;
+        crate::game_space_session()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .wifi = Some(enabled);
+        return Ok(serde_json::json!({"wifi": enabled}));
+    }
+    if let Some(raw) = cmd.strip_prefix("SET system.bt ") {
+        let enabled = match raw {
+            "1" => true,
+            "0" => false,
+            _ => return Err("invalid Bluetooth switch".into()),
+        };
+        game_space_shell(
+            "/system/bin/svc",
+            &["bluetooth", if enabled { "enable" } else { "disable" }],
+        )?;
+        crate::game_space_session()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .bt = Some(enabled);
+        return Ok(serde_json::json!({"bluetooth": enabled}));
+    }
+    if let Some(raw) = cmd.strip_prefix("SET display.brightness ") {
+        let level = crate::parse_game_space_brightness(raw)?;
+        crate::dash_settings_put("screen_brightness", &level.to_string())?;
+        crate::game_space_session()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .brightness = Some(level);
+        return Ok(serde_json::json!({"brightness": level}));
+    }
+    if let Some(raw) = cmd.strip_prefix("SET audio.volume ") {
+        let (stream, level) = crate::parse_game_space_volume(raw)?;
+        game_space_shell(
+            "/system/bin/cmd",
+            &[
+                "media_session",
+                "volume",
+                "--stream",
+                &stream.to_string(),
+                "--set",
+                &level.to_string(),
+            ],
+        )?;
+        crate::game_space_session()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .volume = Some((stream, level));
+        return Ok(serde_json::json!({"stream": stream, "level": level}));
+    }
+    if let Some(raw) = cmd.strip_prefix("ACTION input.inject ") {
+        let touch = crate::parse_game_space_touch(raw)?;
+        let front = foreground_package().ok_or_else(|| "no foreground package".to_string())?;
+        if front != touch.package {
+            return Err("touch session belongs to another app".into());
+        }
+        let x = touch.x.to_string();
+        let y = touch.y.to_string();
+        let args: &[&str] = if touch.action == "tap" {
+            &["tap", &x, &y]
+        } else {
+            &["swipe", &x, &y, &x, &y, "80"]
+        };
+        game_space_shell("/system/bin/input", args)?;
+        crate::game_space_session()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .touch = Some(touch.package);
+        return Ok(serde_json::json!({"injected": true}));
     }
     // Recording never touches the per-app runtime, so it is served before the
     // runtime lock: a settings poll or a toggle must not wait for a profile

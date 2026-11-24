@@ -10688,3 +10688,137 @@ io.github.neeschal.dashessential 10228 0 /data/user/0/io.github.neeschal.dashess
         );
     }
 }
+
+#[derive(Debug, Default)]
+pub(crate) struct GameSpaceTouch {
+    pub package: String,
+    pub action: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct GameSpaceSession {
+    pub wifi: Option<bool>,
+    pub bt: Option<bool>,
+    pub brightness: Option<u32>,
+    pub volume: Option<(i32, i32)>,
+    pub touch: Option<String>,
+}
+
+impl GameSpaceSession {
+    /// Commands that put the overrides back to their safe defaults. The
+    /// session never persists past a Game Space disconnect or foreground
+    /// change, so these are the only values a release needs.
+    pub(crate) fn release_commands(&self) -> Vec<String> {
+        let mut commands = Vec::new();
+        if self.wifi.is_some() {
+            commands.push("SET system.wifi 1".into());
+        }
+        if self.bt.is_some() {
+            commands.push("SET system.bt 0".into());
+        }
+        if self.brightness.is_some() {
+            commands.push("SET display.brightness 255".into());
+        }
+        if let Some((stream, _)) = self.volume {
+            commands.push(format!("SET audio.volume {stream} 50"));
+        }
+        commands
+    }
+}
+
+pub(crate) fn game_space_session() -> &'static Mutex<GameSpaceSession> {
+    static SESSION: OnceLock<Mutex<GameSpaceSession>> = OnceLock::new();
+    SESSION.get_or_init(|| Mutex::new(GameSpaceSession::default()))
+}
+
+pub(crate) fn parse_game_space_brightness(raw: &str) -> Result<u32, String> {
+    let value: u32 = raw
+        .parse()
+        .map_err(|_| "brightness must be numeric".to_string())?;
+    if value > 255 {
+        return Err("brightness must be 0..255".into());
+    }
+    Ok(value)
+}
+
+pub(crate) fn parse_game_space_volume(raw: &str) -> Result<(i32, i32), String> {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if parts.len() != 2 {
+        return Err("volume needs a stream and level".into());
+    }
+    let stream: i32 = parts[0]
+        .parse()
+        .map_err(|_| "stream must be numeric".to_string())?;
+    let level: i32 = parts[1]
+        .parse()
+        .map_err(|_| "level must be numeric".to_string())?;
+    if !(0..=10).contains(&stream) || !(0..=100).contains(&level) {
+        return Err("volume out of range".into());
+    }
+    Ok((stream, level))
+}
+
+pub(crate) fn parse_game_space_touch(raw: &str) -> Result<GameSpaceTouch, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|_| "touch payload must be JSON".to_string())?;
+    let package = value
+        .get("package")
+        .and_then(|item| item.as_str())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "touch payload needs a package".to_string())?;
+    let action = value
+        .get("action")
+        .and_then(|item| item.as_str())
+        .filter(|name| *name == "tap" || *name == "swipe")
+        .ok_or_else(|| "touch action must be tap or swipe".to_string())?;
+    let x = value.get("x").and_then(|item| item.as_i64()).unwrap_or(-1);
+    let y = value.get("y").and_then(|item| item.as_i64()).unwrap_or(-1);
+    if !(0..=4096).contains(&x) || !(0..=4096).contains(&y) {
+        return Err("touch coordinates out of range".into());
+    }
+    Ok(GameSpaceTouch {
+        package: package.to_string(),
+        action: action.to_string(),
+        x: x as i32,
+        y: y as i32,
+    })
+}
+
+#[cfg(test)]
+mod game_space_tests {
+    use super::*;
+
+    #[test]
+    fn game_space_brightness_is_bounded() {
+        assert_eq!(parse_game_space_brightness("255").unwrap(), 255);
+        assert!(parse_game_space_brightness("256").is_err());
+        assert!(parse_game_space_brightness("-1").is_err());
+    }
+
+    #[test]
+    fn game_space_touch_injection_needs_a_payload() {
+        assert!(parse_game_space_touch("not json").is_err());
+        assert!(parse_game_space_touch("{}").is_err());
+        let valid = parse_game_space_touch(
+            "{\"package\":\"com.game\",\"action\":\"tap\",\"x\":10,\"y\":20}",
+        )
+        .expect("valid touch");
+        assert_eq!(valid.package, "com.game");
+    }
+
+    #[test]
+    fn game_space_session_release_restores_overrides() {
+        let mut session = GameSpaceSession::default();
+        session.wifi = Some(false);
+        session.brightness = Some(120);
+        let restore = session.release_commands();
+        assert!(restore.iter().any(|command| command == "SET system.wifi 1"));
+        assert!(
+            restore
+                .iter()
+                .any(|command| command == "SET display.brightness 255")
+        );
+    }
+}
