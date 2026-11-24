@@ -14,8 +14,8 @@
 
 - Dash platform DEX stays ≤ 40,960 bytes; bridge code is methods/nested receiver on `DashActivity`, never a new top-level class.
 - Game Space and Dash Essential share one signing key; bridge uses a `signature` permission.
-- No new Dart pub dependencies; platform channels wrap Android APIs.
 - Bridge input ≤ 4,096 bytes, output ≤ 1,048,576 bytes, UTF-8.
+- Game Space may add normal Flutter pub dependencies and plugins; the no-new-dependency rule applies only to Dash Essential.
 - No device tests locally; Flutter and Java module build are CI's job.
 - Local Rust gates: `cargo fmt --check`, `cargo clippy -p dash-essential-daemon -- -D warnings`, `cargo test -p dash-essential-daemon`.
 - Known unrelated daemon test failure: `app_runtime::tests::a_conditional_profile_takes_over_when_no_app_is_in_front` (device-only touch-node permission).

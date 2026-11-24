@@ -64,6 +64,7 @@ Observed design language:
   built by the owner's release pipeline.
 - Dash's platform DEX must stay ≤ 40,960 bytes. Bridge code is added as
   methods on the existing `DashActivity`, not as a new platform class.
+- Game Space uses normal Flutter packages and plugins; no zero-dependency rule.
 - Wire commands are UTF-8, max 4,096 bytes for input, 1,048,576 bytes output
   (existing FFI contract).
 - Bridge negotiation calls `GET app.capabilities` first. A missing or failed
