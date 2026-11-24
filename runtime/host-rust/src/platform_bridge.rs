@@ -182,15 +182,15 @@ pub extern "C" fn dash_host_fps_overlay_config(
     )
 }
 
-/// The full foreground snapshot for the overlay chip. The service parses the
+/// The light foreground snapshot for the overlay chip. The service parses the
 /// JSON so one poll draws the frame reading, the sensors and the package,
-/// instead of one JNI call per value.
+/// instead of one JNI call per value. Full snapshots stay for other callers.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_neeschal_dashessential_FpsOverlayService_nativeSnapshot(
     env: JNIEnv,
     _: JClass,
 ) -> jstring {
-    match env.new_string(super::backend_bridge::foreground_fps_json()) {
+    match env.new_string(super::backend_bridge::foreground_fps_light_json()) {
         Ok(text) => text.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }

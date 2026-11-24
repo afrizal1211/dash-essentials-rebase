@@ -501,6 +501,7 @@ pub unsafe extern "C" fn dash_backend_app_controls_exchange(
         || command == "GET app.capabilities"
         || command == "GET app.list"
         || command == "GET app.fps"
+        || command == "GET app.fps.light"
         || command == "GET app.fps.record"
         || command == "GET app.fps.sessions"
         || command.starts_with("SET app.fps.record ")
@@ -601,11 +602,14 @@ pub extern "C" fn dash_backend_foreground_fps_x100() -> i64 {
         .unwrap_or(0)
 }
 
-/// The foreground snapshot as the daemon reports it, for the overlay that
-/// prints the frame metrics and the app the reading belongs to. Returns `{}`
-/// when the daemon is away, so the caller has one shape to parse.
-pub(crate) fn foreground_fps_json() -> String {
-    request("GET app.fps").unwrap_or_else(|_| "{}".into())
+/// The overlay asks for the light snapshot. Older daemons answer with an
+/// error, so fall back to the full snapshot before giving up.
+fn light_or_full(light: Result<String, String>, full: Result<String, String>) -> String {
+    light.or(full).unwrap_or_else(|_| "{}".into())
+}
+
+pub(crate) fn foreground_fps_light_json() -> String {
+    light_or_full(request("GET app.fps.light"), request("GET app.fps"))
 }
 
 fn parse_i32(value: Option<&String>) -> i32 {
@@ -2030,6 +2034,14 @@ mod palette_tests {
 
     const RESPONSE: &str = "supported=1;mode=1;seed=34167;style=0;primary=2917496;secondary=6318962;tertiary=6712194;neutral=7699582;neutral_variant=7437181;sdk=36;user=10;outcome=1";
     const CONTRAST_RESPONSE: &str = "supported=1;level=1000;light_container=16767459;light_on_container=7287626;dark_container=7287626;dark_on_container=16767459";
+
+    #[test]
+    fn light_snapshot_falls_back_to_the_full_snapshot() {
+        let light = Err::<String, String>("daemon is old".into());
+        let full = Ok::<String, String>("{\"fps\":60}".into());
+        assert_eq!(light_or_full(light, full), "{\"fps\":60}");
+        assert_eq!(light_or_full(Err("old".into()), Err("down".into())), "{}");
+    }
 
     #[test]
     fn reads_all_native_palette_fields_without_touching_hardware_cache() {
