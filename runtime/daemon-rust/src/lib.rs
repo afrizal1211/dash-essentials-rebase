@@ -2983,6 +2983,20 @@ fn dash_touch_effective_rates(profile: i32) -> (i32, i32) {
     }
 }
 
+pub(crate) fn dash_settings_get(namespace: &str, key: &str) -> Option<String> {
+    let output = run_process_with_timeout(
+        "/system/bin/settings",
+        &["get", namespace, key],
+        std::time::Duration::from_secs(5),
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
 /// Ask the ROM's Settings service to change a setting.
 fn dash_settings_put(key: &str, value: &str) -> Result<(), String> {
     let output = run_process_with_timeout(
@@ -10695,6 +10709,8 @@ pub(crate) struct GameSpaceTouch {
     pub action: String,
     pub x: i32,
     pub y: i32,
+    pub x2: i32,
+    pub y2: i32,
 }
 
 #[derive(Debug, Default)]
@@ -10704,6 +10720,11 @@ pub(crate) struct GameSpaceSession {
     pub brightness: Option<u32>,
     pub volume: Option<(i32, i32)>,
     pub touch: Option<String>,
+    pub original_wifi: Option<bool>,
+    pub original_bt: Option<bool>,
+    pub original_brightness: Option<u32>,
+    pub original_volume: Option<(i32, i32)>,
+    pub last_keepalive_ms: u64,
 }
 
 impl GameSpaceSession {
@@ -10713,24 +10734,58 @@ impl GameSpaceSession {
     pub(crate) fn release_commands(&self) -> Vec<String> {
         let mut commands = Vec::new();
         if self.wifi.is_some() {
-            commands.push("SET system.wifi 1".into());
+            commands.push(format!(
+                "SET system.wifi {}",
+                i32::from(self.original_wifi.unwrap_or(true))
+            ));
         }
         if self.bt.is_some() {
-            commands.push("SET system.bt 0".into());
+            commands.push(format!(
+                "SET system.bt {}",
+                i32::from(self.original_bt.unwrap_or(false))
+            ));
         }
         if self.brightness.is_some() {
-            commands.push("SET display.brightness 255".into());
+            commands.push(format!(
+                "SET display.brightness {}",
+                self.original_brightness.unwrap_or(255)
+            ));
         }
         if let Some((stream, _)) = self.volume {
-            commands.push(format!("SET audio.volume {stream} 50"));
+            let restore_level = self.original_volume.map(|(_, level)| level).unwrap_or(50);
+            commands.push(format!("SET audio.volume {stream} {restore_level}"));
         }
         commands
     }
 }
 
+pub(crate) fn game_space_lease_expired(now_ms: u64, last_ms: u64) -> bool {
+    last_ms > 0 && now_ms.saturating_sub(last_ms) > 60_000
+}
+
 pub(crate) fn game_space_session() -> &'static Mutex<GameSpaceSession> {
     static SESSION: OnceLock<Mutex<GameSpaceSession>> = OnceLock::new();
-    SESSION.get_or_init(|| Mutex::new(GameSpaceSession::default()))
+    static WATCHDOG: OnceLock<()> = OnceLock::new();
+    let session = SESSION.get_or_init(|| Mutex::new(GameSpaceSession::default()));
+    WATCHDOG.get_or_init(|| {
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|value| value.as_millis() as u64)
+                    .unwrap_or(0);
+                let last = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .last_keepalive_ms;
+                if game_space_lease_expired(now, last) {
+                    crate::app_runtime::release_game_space_session();
+                }
+            }
+        });
+    });
+    session
 }
 
 pub(crate) fn parse_game_space_brightness(raw: &str) -> Result<u32, String> {
@@ -10775,7 +10830,13 @@ pub(crate) fn parse_game_space_touch(raw: &str) -> Result<GameSpaceTouch, String
         .ok_or_else(|| "touch action must be tap or swipe".to_string())?;
     let x = value.get("x").and_then(|item| item.as_i64()).unwrap_or(-1);
     let y = value.get("y").and_then(|item| item.as_i64()).unwrap_or(-1);
-    if !(0..=4096).contains(&x) || !(0..=4096).contains(&y) {
+    let x2 = value.get("x2").and_then(|item| item.as_i64()).unwrap_or(x);
+    let y2 = value.get("y2").and_then(|item| item.as_i64()).unwrap_or(y);
+    if !(0..=4096).contains(&x)
+        || !(0..=4096).contains(&y)
+        || !(0..=4096).contains(&x2)
+        || !(0..=4096).contains(&y2)
+    {
         return Err("touch coordinates out of range".into());
     }
     Ok(GameSpaceTouch {
@@ -10783,6 +10844,8 @@ pub(crate) fn parse_game_space_touch(raw: &str) -> Result<GameSpaceTouch, String
         action: action.to_string(),
         x: x as i32,
         y: y as i32,
+        x2: x2 as i32,
+        y2: y2 as i32,
     })
 }
 
@@ -10798,6 +10861,20 @@ mod game_space_tests {
     }
 
     #[test]
+    fn game_space_volume_is_bounded() {
+        assert!(parse_game_space_volume("3 50").is_ok());
+        assert!(parse_game_space_volume("3 101").is_err());
+        assert!(parse_game_space_volume("11 20").is_err());
+    }
+
+    #[test]
+    fn game_space_lease_expires() {
+        assert!(!game_space_lease_expired(120_000, 0));
+        assert!(!game_space_lease_expired(120_000, 90_000));
+        assert!(game_space_lease_expired(160_000, 90_000));
+    }
+
+    #[test]
     fn game_space_touch_injection_needs_a_payload() {
         assert!(parse_game_space_touch("not json").is_err());
         assert!(parse_game_space_touch("{}").is_err());
@@ -10806,19 +10883,26 @@ mod game_space_tests {
         )
         .expect("valid touch");
         assert_eq!(valid.package, "com.game");
+        let swipe = parse_game_space_touch(
+            "{\"package\":\"com.game\",\"action\":\"swipe\",\"x\":10,\"y\":20,\"x2\":30,\"y2\":40}",
+        )
+        .expect("valid swipe");
+        assert_eq!((swipe.x2, swipe.y2), (30, 40));
     }
 
     #[test]
     fn game_space_session_release_restores_overrides() {
         let mut session = GameSpaceSession::default();
         session.wifi = Some(false);
+        session.original_wifi = Some(true);
         session.brightness = Some(120);
+        session.original_brightness = Some(87);
         let restore = session.release_commands();
         assert!(restore.iter().any(|command| command == "SET system.wifi 1"));
         assert!(
             restore
                 .iter()
-                .any(|command| command == "SET display.brightness 255")
+                .any(|command| command == "SET display.brightness 87")
         );
     }
 }

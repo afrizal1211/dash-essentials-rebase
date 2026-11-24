@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
@@ -449,7 +449,17 @@ fn connect_daemon() -> Result<Box<dyn DaemonStream>, String> {
 
 fn request(command: &str) -> Result<String, String> {
     let mut stream = connect_daemon()?;
-    if command == "GET system.colors"
+    if command.starts_with("SET system.")
+        || command.starts_with("SET display.brightness ")
+        || command.starts_with("SET audio.volume ")
+        || command.starts_with("ACTION input.inject ")
+    {
+        // Privileged Game Space commands run a bounded shell helper that may
+        // take longer than the ordinary telemetry deadline.
+        stream
+            .set_response_timeout(Duration::from_secs(8))
+            .map_err(|error| format!("command timeout configuration: {error}"))?;
+    } else if command == "GET system.colors"
         || command.starts_with("SET system.colors")
         || command.starts_with("SET service.")
         || command == "ACTION service.reset"
@@ -479,11 +489,14 @@ fn request(command: &str) -> Result<String, String> {
 
 /// Commands Game Space may ask Dash to run. This is the trust boundary: no
 /// command here means no daemon access, regardless of the caller's intent.
+static GAME_SPACE_CONFIRM: Mutex<Option<String>> = Mutex::new(None);
+static GAME_SPACE_NONCE: AtomicU64 = AtomicU64::new(0);
+
 fn game_space_allowed(command: &str) -> bool {
-    if command == "ACTION import.apply" {
-        return false;
+    if command == "ACTION import.apply" || command.starts_with("ACTION import.apply ") {
+        // Full import is only reachable after the host issues a one-time token.
+        return command != "ACTION import.apply";
     }
-    let command = command.strip_suffix(" confirm").unwrap_or(command);
     const EXACT: &[&str] = &[
         "GET app.capabilities",
         "GET app.list",
@@ -494,8 +507,9 @@ fn game_space_allowed(command: &str) -> bool {
         "GET health",
         "GET profile.scaling",
         "GET save.bundle",
-        "ACTION import.apply",
+        "GET game.confirm import",
         "ACTION game.session.release",
+        "ACTION game.session.keepalive",
         "ACTION app.fps.clear",
     ];
     const PREFIX: &[&str] = &[
@@ -530,10 +544,35 @@ fn game_space_allowed(command: &str) -> bool {
 /// Runs an allowlisted Game Space command. Import remains blocked unless the
 /// caller supplies the `confirm` token that Dash's own UI produces.
 pub(crate) fn game_space_command(command: &str) -> serde_json::Value {
+    if command == "GET game.confirm import" {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        let counter = GAME_SPACE_NONCE.fetch_add(1, Ordering::AcqRel);
+        let token = format!("{now:x}-{counter:x}");
+        if let Ok(mut slot) = GAME_SPACE_CONFIRM.lock() {
+            *slot = Some(token.clone());
+        }
+        return serde_json::json!({"ok": true, "result": token});
+    }
+    if let Some(token) = command.strip_prefix("ACTION import.apply ") {
+        let accepted = GAME_SPACE_CONFIRM
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+            .is_some_and(|issued| issued == token);
+        if !accepted {
+            return serde_json::json!({"ok": false, "error": "missing confirmation"});
+        }
+        return match request("ACTION import.apply") {
+            Ok(result) => serde_json::json!({"ok": true, "result": result}),
+            Err(error) => serde_json::json!({"ok": false, "error": error}),
+        };
+    }
     if !game_space_allowed(command) {
         return serde_json::json!({"ok": false, "error": "command not allowed"});
     }
-    let command = command.strip_suffix(" confirm").unwrap_or(command);
     match request(command) {
         Ok(result) => serde_json::json!({"ok": true, "result": result}),
         Err(error) => serde_json::json!({"ok": false, "error": error}),
@@ -2289,9 +2328,21 @@ mod game_space_tests {
     }
 
     #[test]
-    fn import_requires_an_explicit_confirmation_token() {
-        assert!(!game_space_allowed("ACTION import.apply"));
-        assert!(game_space_allowed("ACTION import.apply confirm"));
+    fn import_requires_a_host_issued_token() {
+        assert_eq!(
+            game_space_command("ACTION import.apply guessed")["error"],
+            "missing confirmation"
+        );
+        let token = game_space_command("GET game.confirm import")["result"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(!token.is_empty());
+        // The token is consumed once; the duplicate use must be rejected.
+        let first = game_space_command(&format!("ACTION import.apply {token}"));
+        assert_ne!(first["error"], "missing confirmation");
+        let second = game_space_command(&format!("ACTION import.apply {token}"));
+        assert_eq!(second["error"], "missing confirmation");
     }
 
     #[test]

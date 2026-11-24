@@ -10,7 +10,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -23,7 +22,6 @@ import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.TextView;
 import org.json.JSONException;
@@ -330,11 +328,8 @@ public final class FpsOverlayService extends Service {
             lp.x = prefs().getInt(KEY_X, Integer.MIN_VALUE);
             lp.y = prefs().getInt(KEY_Y, Integer.MIN_VALUE);
             if (lp.x == Integer.MIN_VALUE || lp.y == Integer.MIN_VALUE) {
-                Insets bars = windowManager.getCurrentWindowMetrics().getWindowInsets()
-                    .getInsetsIgnoringVisibility(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                lp.x = bars.left + dp(8);
-                lp.y = bars.top + dp(8);
+                lp.x = dp(8);
+                lp.y = dp(8);
             }
         }
         return lp;
@@ -444,9 +439,6 @@ public final class FpsOverlayService extends Service {
     private TextView buildChip() {
         TextView view = new TextView(this);
         view.setText("FPS \u2014");
-        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        view.setLineSpacing(0, 1.05f);
-        view.setContentDescription("Foreground app frame rate");
         return view;
     }
 

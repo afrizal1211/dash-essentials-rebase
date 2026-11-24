@@ -208,7 +208,8 @@ pub extern "system" fn Java_io_github_neeschal_dashessential_DashActivity_native
     let text = unsafe { JString::from_raw(command) };
     let command = env
         .get_string(&text)
-        .map(|value| value.to_string_lossy().into_owned())
+        .ok()
+        .and_then(|value| value.to_str().ok().map(|text| text.to_string()))
         .unwrap_or_default();
     let reply = super::backend_bridge::game_space_command(&command).to_string();
     env.new_string(reply)

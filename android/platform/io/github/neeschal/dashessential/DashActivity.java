@@ -48,8 +48,19 @@ public final class DashActivity extends NativeActivity {
     /** Signature-protected command bridge. No UI is foregrounded. */
     public static final class GameSpaceBridge extends BroadcastReceiver {
         @Override public void onReceive(Context context, Intent intent) {
+            String command = intent.getStringExtra("cmd");
+            if (command == null || command.isEmpty() || command.length() > 4096) {
+                setResultCode(0);
+                return;
+            }
+            if (command.startsWith("ACTION game.overlay.fps ")) {
+                int result = current == null ? 0 : current.setFpsOverlay(command.endsWith(" 1"));
+                setResultCode(-1);
+                setResultData("{\"ok\":" + (result == 1) + ",\"result\":\"overlay\"}");
+                return;
+            }
             setResultCode(-1);
-            setResultData(nativeGameSpaceCommand(intent.getStringExtra("cmd")));
+            setResultData(nativeGameSpaceCommand(command));
         }
     }
 

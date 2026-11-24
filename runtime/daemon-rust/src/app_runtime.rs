@@ -1315,6 +1315,7 @@ pub(super) fn is_command(cmd: &str) -> bool {
         || cmd.starts_with("SET audio.volume ")
         || cmd.starts_with("ACTION input.inject ")
         || cmd == "ACTION game.session.release"
+        || cmd == "ACTION game.session.keepalive"
         || cmd == "GET app.fps.record"
         || cmd == "GET app.fps.sessions"
         || cmd.starts_with("SET app.fps.record ")
@@ -1330,6 +1331,40 @@ pub(super) fn is_command(cmd: &str) -> bool {
         || cmd.starts_with("SET conditional.save ")
         || cmd.starts_with("ACTION conditional.delete ")
 }
+pub(crate) fn release_game_space_session() -> Vec<String> {
+    let restore = {
+        let mut session = crate::game_space_session()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let commands = session.release_commands();
+        *session = crate::GameSpaceSession::default();
+        commands
+    };
+    let mut failed = Vec::new();
+    for restore_command in restore {
+        if let Err(error) = game_space_restore(&restore_command) {
+            failed.push(error);
+        }
+    }
+    failed
+}
+
+fn game_space_gate(command: &str) -> Result<(), String> {
+    check_global_command(command)?;
+    if !service_control::enabled() {
+        return Err("Dash Essential is disabled; enable it in Settings".into());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(0);
+    crate::game_space_session()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .last_keepalive_ms = now;
+    Ok(())
+}
+
 fn game_space_shell(program: &str, args: &[&str]) -> Result<(), String> {
     let output = crate::run_process_with_timeout(program, args, std::time::Duration::from_secs(5))?;
     if output.status.success() {
@@ -1384,25 +1419,37 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
         return Ok(super::foreground_fps::overlay_json_light());
     }
     if cmd == "ACTION game.session.release" {
-        let restore = {
-            let mut session = crate::game_space_session()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let commands = session.release_commands();
-            *session = crate::GameSpaceSession::default();
-            commands
-        };
-        for restore_command in restore {
-            let _ = game_space_restore(&restore_command);
-        }
-        return Ok(serde_json::json!({"released": true}));
+        let failed = release_game_space_session();
+        return Ok(serde_json::json!({"released": failed.is_empty(), "errors": failed}));
+    }
+    if cmd == "ACTION game.session.keepalive" {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_millis() as u64)
+            .unwrap_or(0);
+        crate::game_space_session()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .last_keepalive_ms = now;
+        return Ok(serde_json::json!({"ok": true}));
     }
     if let Some(raw) = cmd.strip_prefix("SET system.wifi ") {
+        game_space_gate(cmd)?;
         let enabled = match raw {
             "1" => true,
             "0" => false,
             _ => return Err("invalid Wi-Fi switch".into()),
         };
+        {
+            let mut session = crate::game_space_session()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if session.original_wifi.is_none() {
+                session.original_wifi = crate::dash_settings_get("global", "wifi_on")
+                    .and_then(|value| value.parse::<i32>().ok())
+                    .map(|value| value == 1);
+            }
+        }
         game_space_shell(
             "/system/bin/svc",
             &["wifi", if enabled { "enable" } else { "disable" }],
@@ -1414,11 +1461,22 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
         return Ok(serde_json::json!({"wifi": enabled}));
     }
     if let Some(raw) = cmd.strip_prefix("SET system.bt ") {
+        game_space_gate(cmd)?;
         let enabled = match raw {
             "1" => true,
             "0" => false,
             _ => return Err("invalid Bluetooth switch".into()),
         };
+        {
+            let mut session = crate::game_space_session()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if session.original_bt.is_none() {
+                session.original_bt = crate::dash_settings_get("global", "bluetooth_on")
+                    .and_then(|value| value.parse::<i32>().ok())
+                    .map(|value| value == 1);
+            }
+        }
         game_space_shell(
             "/system/bin/svc",
             &["bluetooth", if enabled { "enable" } else { "disable" }],
@@ -1430,7 +1488,18 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
         return Ok(serde_json::json!({"bluetooth": enabled}));
     }
     if let Some(raw) = cmd.strip_prefix("SET display.brightness ") {
+        game_space_gate(cmd)?;
         let level = crate::parse_game_space_brightness(raw)?;
+        {
+            let mut session = crate::game_space_session()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if session.original_brightness.is_none() {
+                session.original_brightness =
+                    crate::dash_settings_get("system", "screen_brightness")
+                        .and_then(|value| value.parse::<u32>().ok());
+            }
+        }
         crate::dash_settings_put("screen_brightness", &level.to_string())?;
         crate::game_space_session()
             .lock()
@@ -1439,7 +1508,19 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
         return Ok(serde_json::json!({"brightness": level}));
     }
     if let Some(raw) = cmd.strip_prefix("SET audio.volume ") {
+        game_space_gate(cmd)?;
         let (stream, level) = crate::parse_game_space_volume(raw)?;
+        {
+            let mut session = crate::game_space_session()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if session.original_volume.is_none() {
+                let original = crate::dash_settings_get("system", "volume_music")
+                    .and_then(|value| value.parse::<i32>().ok())
+                    .unwrap_or(50);
+                session.original_volume = Some((stream, original));
+            }
+        }
         game_space_shell(
             "/system/bin/cmd",
             &[
@@ -1458,6 +1539,7 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
         return Ok(serde_json::json!({"stream": stream, "level": level}));
     }
     if let Some(raw) = cmd.strip_prefix("ACTION input.inject ") {
+        game_space_gate(cmd)?;
         let touch = crate::parse_game_space_touch(raw)?;
         let front = foreground_package().ok_or_else(|| "no foreground package".to_string())?;
         if front != touch.package {
@@ -1465,10 +1547,12 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
         }
         let x = touch.x.to_string();
         let y = touch.y.to_string();
+        let x2 = touch.x2.to_string();
+        let y2 = touch.y2.to_string();
         let args: &[&str] = if touch.action == "tap" {
             &["tap", &x, &y]
         } else {
-            &["swipe", &x, &y, &x, &y, "80"]
+            &["swipe", &x, &y, &x2, &y2, "80"]
         };
         game_space_shell("/system/bin/input", args)?;
         crate::game_space_session()
