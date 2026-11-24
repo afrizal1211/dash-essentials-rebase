@@ -604,12 +604,18 @@ pub extern "C" fn dash_backend_foreground_fps_x100() -> i64 {
 
 /// The overlay asks for the light snapshot. Older daemons answer with an
 /// error, so fall back to the full snapshot before giving up.
-fn light_or_full(light: Result<String, String>, full: Result<String, String>) -> String {
-    light.or(full).unwrap_or_else(|_| "{}".into())
+fn light_or_full(
+    light: impl FnOnce() -> Result<String, String>,
+    full: impl FnOnce() -> Result<String, String>,
+) -> String {
+    match light() {
+        Ok(value) => value,
+        Err(_) => full().unwrap_or_else(|_| "{}".into()),
+    }
 }
 
 pub(crate) fn foreground_fps_light_json() -> String {
-    light_or_full(request("GET app.fps.light"), request("GET app.fps"))
+    light_or_full(|| request("GET app.fps.light"), || request("GET app.fps"))
 }
 
 fn parse_i32(value: Option<&String>) -> i32 {
@@ -2037,10 +2043,28 @@ mod palette_tests {
 
     #[test]
     fn light_snapshot_falls_back_to_the_full_snapshot() {
-        let light = Err::<String, String>("daemon is old".into());
-        let full = Ok::<String, String>("{\"fps\":60}".into());
-        assert_eq!(light_or_full(light, full), "{\"fps\":60}");
-        assert_eq!(light_or_full(Err("old".into()), Err("down".into())), "{}");
+        assert_eq!(
+            light_or_full(
+                || Err::<String, String>("old".into()),
+                || Ok("{\"fps\":60}".into())
+            ),
+            "{\"fps\":60}"
+        );
+        assert_eq!(
+            light_or_full(|| Err("old".into()), || Err("down".into())),
+            "{}"
+        );
+        // A successful light request must not pay for a second IPC round-trip.
+        let mut full_calls = 0;
+        let value = light_or_full(
+            || Ok::<String, String>("light".into()),
+            || {
+                full_calls += 1;
+                Ok("full".into())
+            },
+        );
+        assert_eq!(value, "light");
+        assert_eq!(full_calls, 0);
     }
 
     #[test]
