@@ -145,7 +145,7 @@ public final class FpsOverlayService extends Service {
                 }
             });
             Handler handler = workerHandler;
-            if (handler != null) handler.postDelayed(this, 500);
+            if (handler != null) handler.postDelayed(this, attached ? 500 : 2000);
         }
     };
 
