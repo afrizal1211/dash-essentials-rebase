@@ -40,7 +40,7 @@ pub(super) struct Telemetry {
     pub min_operating_temp_c: u32,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 struct CpuTimes {
     total: u64,
     idle: u64,
@@ -50,6 +50,9 @@ struct CpuTimes {
 /// after a recording starts therefore reports zero instead of a lifetime
 /// average since boot.
 static CPU_PREVIOUS: Mutex<Vec<CpuTimes>> = Mutex::new(Vec::new());
+/// The overlay's 2 Hz light sample must not advance the recorder's delta
+/// counters. Separate history keeps both samples correct when they interleave.
+static LIGHT_CPU_PREVIOUS: Mutex<Vec<CpuTimes>> = Mutex::new(Vec::new());
 
 fn read_number(path: &Path) -> Option<i64> {
     std::fs::read_to_string(path)
@@ -164,17 +167,25 @@ fn cpu_usage(previous: &[CpuTimes], current: &[CpuTimes]) -> (i32, i32) {
     (((total_busy * 100) / total_all).min(100) as i32, peak)
 }
 
-fn update_cpu_load() -> (i32, i32) {
+fn cpu_load_from(previous_state: &Mutex<Vec<CpuTimes>>) -> (i32, i32) {
     let current = proc_stat();
     if current.is_empty() {
         return (0, 0);
     }
-    let mut previous = CPU_PREVIOUS
+    let mut previous = previous_state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let usage = cpu_usage(&previous, &current);
     *previous = current;
     usage
+}
+
+fn update_cpu_load() -> (i32, i32) {
+    cpu_load_from(&CPU_PREVIOUS)
+}
+
+fn update_light_cpu_load() -> (i32, i32) {
+    cpu_load_from(&LIGHT_CPU_PREVIOUS)
 }
 
 /// The fastest online CPU core, matching the number the overlay prints.
@@ -405,7 +416,7 @@ pub(super) fn sample(package: Option<&str>) -> Telemetry {
 pub(super) fn light_sample() -> Telemetry {
     let memory = memory();
     Telemetry {
-        cpu_load: update_cpu_load().0,
+        cpu_load: update_light_cpu_load().0,
         ram_used_mb: (memory.total_mb - memory.available_mb).max(0),
         ram_total_mb: memory.total_mb,
         battery_level: battery_number("capacity"),
@@ -417,6 +428,10 @@ pub(super) fn light_sample() -> Telemetry {
 /// new session does not inherit the previous game's counters.
 pub(super) fn reset() {
     CPU_PREVIOUS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    LIGHT_CPU_PREVIOUS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
@@ -452,6 +467,20 @@ pub(super) fn resolution() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_cpu_history_is_independent_of_the_recorder() {
+        let before = CPU_PREVIOUS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let _ = update_light_cpu_load();
+        let after = CPU_PREVIOUS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(before, after);
+    }
 
     #[test]
     fn cpu_delta_uses_the_busiest_core_and_the_total() {

@@ -568,14 +568,26 @@ mod tests {
 
     #[test]
     fn the_light_overlay_carries_only_the_chip_fields() {
-        let value = overlay_json_with(
-            &FpsReading::unavailable(),
-            Some("com.game"),
-            crate::telemetry::light_sample(),
-        );
+        let synthetic = Telemetry {
+            cpu_load: 42,
+            ram_used_mb: 6144,
+            ram_total_mb: 12288,
+            battery_level: 85,
+            ..Default::default()
+        };
+        let value = overlay_json_with(&FpsReading::unavailable(), Some("com.game"), synthetic);
         assert_eq!(value["package"], "com.game");
+        assert_eq!(value["cpuLoad"], 42);
+        assert_eq!(value["ramUsedMb"], 6144);
+        assert_eq!(value["ramTotalMb"], 12288);
+        assert_eq!(value["batteryLevel"], 85);
         assert!(value.get("gpuMHz").is_none());
         assert!(value.get("cpuMHz").is_none());
+
+        // The real light sample never populates those omitted fields.
+        let light = crate::telemetry::light_sample();
+        assert_eq!(light.gpu_mhz, 0);
+        assert_eq!(light.cpu_mhz, 0);
     }
 
     #[test]

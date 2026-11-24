@@ -22,7 +22,6 @@ import android.provider.Settings;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.style.RelativeSizeSpan;
-import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -78,7 +77,7 @@ public final class FpsOverlayService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private TextView chip;
-    private boolean attached;
+    private volatile boolean attached;
     private HandlerThread worker;
     private Handler workerHandler;
 
@@ -134,18 +133,20 @@ public final class FpsOverlayService extends Service {
                 return;
             }
             final String payload = nativeSnapshot();
+            final Handler handler = workerHandler;
             main.post(() -> {
                 String pkg = packageOf(payload);
                 if (!autoOnly || autoPackages.contains("," + pkg + ",")) {
                     attachWindow(pkg);
                     if (chip != null) render(chip, payload);
-                    if (attached) followForeground(pkg);
+                    followForeground(pkg);
                 } else {
                     detachWindow();
                 }
+                // Decide on the main thread, after attach/detach, so the next
+                // tick uses the state this tick actually produced.
+                if (handler != null) handler.postDelayed(this, attached ? 500 : 2000);
             });
-            Handler handler = workerHandler;
-            if (handler != null) handler.postDelayed(this, attached ? 500 : 2000);
         }
     };
 
@@ -251,7 +252,7 @@ public final class FpsOverlayService extends Service {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_AUTO_ONLY, autoOnly)
-            .putString(KEY_AUTO_PACKAGES, packagesCsv == null ? "" : packagesCsv)
+            .putString(KEY_AUTO_PACKAGES, packagesCsv)
             .apply();
     }
 
@@ -288,7 +289,6 @@ public final class FpsOverlayService extends Service {
 
     private void show() {
         if (!canDraw(this) || windowManager == null) { stopSelf(); return; }
-        if (!autoOnly) attachWindow(prefs().getString(KEY_POS_PACKAGE, ""));
         if (worker == null) {
             worker = new HandlerThread("fps-overlay");
             worker.start();
@@ -528,7 +528,6 @@ public final class FpsOverlayService extends Service {
         text.append(scaled > 0
             ? Math.round(scaled / 100.0) + " FPS" : "FPS \u2014");
         text.setSpan(new RelativeSizeSpan(1.35f), 0, text.length(), SPAN);
-        text.setSpan(new StyleSpan(Typeface.BOLD), 0, text.length(), SPAN);
         if (!metrics.isEmpty()) {
             text.append(" \u00b7 ");
             int detailStart = text.length();
