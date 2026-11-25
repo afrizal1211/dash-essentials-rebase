@@ -10892,11 +10892,13 @@ mod game_space_tests {
 
     #[test]
     fn game_space_session_release_restores_overrides() {
-        let mut session = GameSpaceSession::default();
-        session.wifi = Some(false);
-        session.original_wifi = Some(true);
-        session.brightness = Some(120);
-        session.original_brightness = Some(87);
+        let session = GameSpaceSession {
+            wifi: Some(false),
+            original_wifi: Some(true),
+            brightness: Some(120),
+            original_brightness: Some(87),
+            ..Default::default()
+        };
         let restore = session.release_commands();
         assert!(restore.iter().any(|command| command == "SET system.wifi 1"));
         assert!(
