@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::sync::{
+    Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU32, Ordering},
     mpsc,
 };
@@ -1315,6 +1316,8 @@ pub(super) fn is_command(cmd: &str) -> bool {
         || cmd.starts_with("SET audio.volume ")
         || cmd.starts_with("ACTION input.inject ")
         || cmd == "ACTION game.session.release"
+        || cmd == "ACTION game.screenshot"
+        || cmd.starts_with("ACTION game.record.screen ")
         || cmd == "ACTION game.session.keepalive"
         || cmd == "GET app.fps.record"
         || cmd == "GET app.fps.sessions"
@@ -1331,6 +1334,25 @@ pub(super) fn is_command(cmd: &str) -> bool {
         || cmd.starts_with("SET conditional.save ")
         || cmd.starts_with("ACTION conditional.delete ")
 }
+static GAME_RECORDER: OnceLock<Mutex<Option<std::process::Child>>> = OnceLock::new();
+
+fn game_recorder() -> &'static Mutex<Option<std::process::Child>> {
+    GAME_RECORDER.get_or_init(|| Mutex::new(None))
+}
+
+fn game_capture_dir() -> Result<std::path::PathBuf, String> {
+    let dir = std::path::PathBuf::from("/sdcard/Pictures/GameSpace");
+    std::fs::create_dir_all(&dir).map_err(|error| format!("capture dir: {error}"))?;
+    Ok(dir)
+}
+
+fn game_stamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 pub(crate) fn release_game_space_session() -> Vec<String> {
     let restore = {
         let mut session = crate::game_space_session()
@@ -1432,6 +1454,62 @@ pub(super) fn command(cmd: &str) -> Result<Value, String> {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .last_keepalive_ms = now;
         return Ok(serde_json::json!({"ok": true}));
+    }
+    if cmd == "ACTION game.screenshot" {
+        game_space_gate(cmd)?;
+        let dir = game_capture_dir()?;
+        let path = dir.join(format!("screenshot-{}.png", game_stamp()));
+        let file = path
+            .to_str()
+            .ok_or_else(|| "capture path is not UTF-8".to_string())?;
+        let output = crate::run_process_with_timeout(
+            "/system/bin/screencap",
+            &["-p", file],
+            std::time::Duration::from_secs(10),
+        )?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        return Ok(serde_json::json!({"ok": true, "path": path}));
+    }
+    if let Some(raw) = cmd.strip_prefix("ACTION game.record.screen ") {
+        game_space_gate(cmd)?;
+        let start = match raw {
+            "1" => true,
+            "0" => false,
+            "" => {
+                let running = game_recorder()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .is_some();
+                !running
+            }
+            _ => return Err("invalid recording switch".into()),
+        };
+        let mut recorder = game_recorder()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if start {
+            if recorder.is_some() {
+                return Err("screen recording already running".into());
+            }
+            let dir = game_capture_dir()?;
+            let path = dir.join(format!("record-{}.mp4", game_stamp()));
+            let child = std::process::Command::new("/system/bin/screenrecord")
+                .arg("-i")
+                .arg("0")
+                .arg(&path)
+                .spawn()
+                .map_err(|error| format!("screenrecord: {error}"))?;
+            *recorder = Some(child);
+            return Ok(serde_json::json!({"ok": true, "recording": true, "path": path}));
+        }
+        if let Some(child) = recorder.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+            *recorder = None;
+        }
+        return Ok(serde_json::json!({"ok": true, "recording": false}));
     }
     if let Some(raw) = cmd.strip_prefix("SET system.wifi ") {
         game_space_gate(cmd)?;

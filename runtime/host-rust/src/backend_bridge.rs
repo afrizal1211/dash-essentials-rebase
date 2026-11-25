@@ -526,6 +526,8 @@ fn game_space_allowed(command: &str) -> bool {
         "SET display.brightness ",
         "SET audio.volume ",
         "ACTION input.inject ",
+        "ACTION game.screenshot",
+        "ACTION game.record.screen ",
         "SET gpu.gov ",
         "SET cpu.gov ",
         "SET io.scheduler ",
@@ -2325,6 +2327,13 @@ mod game_space_tests {
         assert!(game_space_allowed("SET perf 2"));
         assert!(!game_space_allowed("GET save.bundle.extra"));
         assert!(!game_space_allowed("ACTION service.reset"));
+    }
+
+    #[test]
+    fn game_space_capture_commands_are_allowed() {
+        assert!(game_space_allowed("ACTION game.screenshot"));
+        assert!(game_space_allowed("ACTION game.record.screen 1"));
+        assert!(game_space_allowed("ACTION game.record.screen 0"));
     }
 
     #[test]

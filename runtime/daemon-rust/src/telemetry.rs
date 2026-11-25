@@ -10,6 +10,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// One sample's hardware state. `0` means unavailable for every field except
@@ -409,6 +411,20 @@ pub(super) fn sample(package: Option<&str>) -> Telemetry {
     }
 }
 
+#[cfg(test)]
+static TEST_GPU_LOADING: AtomicI32 = AtomicI32::new(-1);
+
+fn overlay_gpu_loading() -> i32 {
+    #[cfg(test)]
+    {
+        let forced = TEST_GPU_LOADING.load(Ordering::Acquire);
+        if forced >= 0 {
+            return forced;
+        }
+    }
+    crate::gpu_get_loading()
+}
+
 /// Only the sensors the one-line overlay prints. The full `sample` reads
 /// dozens of sysfs nodes; the overlay polls twice a second and needs four
 /// values, so it uses this path instead of charging the IPC thread for
@@ -417,6 +433,7 @@ pub(super) fn light_sample() -> Telemetry {
     let memory = memory();
     Telemetry {
         cpu_load: update_light_cpu_load().0,
+        gpu_load: overlay_gpu_loading(),
         ram_used_mb: (memory.total_mb - memory.available_mb).max(0),
         ram_total_mb: memory.total_mb,
         battery_level: battery_number("capacity"),
@@ -467,6 +484,14 @@ pub(super) fn resolution() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_sample_includes_gpu_utilization() {
+        TEST_GPU_LOADING.store(55, Ordering::Release);
+        let sample = light_sample();
+        TEST_GPU_LOADING.store(-1, Ordering::Release);
+        assert_eq!(sample.gpu_load, 55);
+    }
 
     #[test]
     fn light_cpu_history_is_independent_of_the_recorder() {
