@@ -6,6 +6,12 @@ The sections below `## 1.18.5` are the upstream Rodin Essential release
 history, kept verbatim as the record of the project this tree is a port of.
 The port's own changes are at the top.
 
+## 1.23.20 — Altair
+### Changed
+- Dash Essential and Dash Game Space now share a newly generated release
+  signing key. Install both builds from this release set; older installs must
+  be uninstalled before updating because their signing identity changed.
+
 ## 1.23.19 — Deneb
 ### Added
 - A signature-protected bridge lets the separate Dash Game Space app apply
