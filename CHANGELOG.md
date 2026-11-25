@@ -6,6 +6,14 @@ The sections below `## 1.18.5` are the upstream Rodin Essential release
 history, kept verbatim as the record of the project this tree is a port of.
 The port's own changes are at the top.
 
+## 1.23.21 — Betelgeuse
+### Fixed
+- The one-line FPS overlay shows GPU utilization again. The light snapshot
+  used by the overlay now includes the GPU sensor the chip renders.
+### Added
+- Bounded screenshot and screen-recording commands for the separate Game Space
+  app through the protected bridge.
+
 ## 1.23.20 — Altair
 ### Changed
 - Dash Essential and Dash Game Space now share a newly generated release

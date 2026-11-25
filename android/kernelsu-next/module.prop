@@ -1,7 +1,7 @@
 id=nees_dash_essential_backend
 name=Dash Essential
-version=v1.23.20
-versionCode=12320
+version=v1.23.21
+versionCode=12321
 author=@nrsqxw
 description=KernelSU Next and Magisk package for Dash Essential. Keeps the Android app non-root and runs hardware controls through an authenticated root daemon.
-codename=Altair
+codename=Betelgeuse
