@@ -1040,16 +1040,20 @@ class _ChargingModeCardState extends State<_ChargingModeCard> {
           const SizedBox(height: 14),
           Row(
             children: <Widget>[
-              Text(
-                'FIXED POWER PROFILES',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.55,
-                  color: colors.onSurfaceVariant,
+              Expanded(
+                child: Text(
+                  'FIXED POWER PROFILES',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.55,
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Text(
                 '5 LEVELS',
                 style: TextStyle(
@@ -1193,12 +1197,16 @@ class _ChargingAdaptiveTile extends StatelessWidget {
                     children: <Widget>[
                       Row(
                         children: <Widget>[
-                          Text(
-                            'OEM Adaptive',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: selected ? accent : colors.onSurface,
+                          Flexible(
+                            child: Text(
+                              'OEM Adaptive',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: selected ? accent : colors.onSurface,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 7),
@@ -1339,13 +1347,18 @@ class _ChargingPowerSpectrum extends StatelessWidget {
                       : colors.onSurfaceVariant.withValues(alpha: 0.78),
                 ),
                 const SizedBox(width: 5),
-                Text(
-                  '$watts W',
-                  style: TextStyle(
-                    fontSize: 13.2,
-                    height: 1,
-                    fontWeight: FontWeight.w900,
-                    color: active ? accent : colors.onSurface,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '$watts W',
+                      style: TextStyle(
+                        fontSize: 13.2,
+                        height: 1,
+                        fontWeight: FontWeight.w900,
+                        color: active ? accent : colors.onSurface,
+                      ),
+                    ),
                   ),
                 ),
               ],

@@ -109,6 +109,7 @@ fn key(control: &Control) -> String {
         Control::CpuGovernor(p) => format!("governor{p}"),
         Control::UClamp => "uclamp".into(),
         Control::FpsGo => "fpsgo".into(),
+        Control::Brightness => "brightness".into(),
     }
 }
 fn control(key: &str) -> Option<Control> {
@@ -120,6 +121,7 @@ fn control(key: &str) -> Option<Control> {
         "cores" => Some(Control::CpuCores),
         "uclamp" => Some(Control::UClamp),
         "fpsgo" => Some(Control::FpsGo),
+        "brightness" => Some(Control::Brightness),
         _ => [0, 4, 7].into_iter().find_map(|p| {
             if key == format!("range{p}") {
                 Some(Control::CpuRange(p))
@@ -283,6 +285,10 @@ impl Hardware for Adapter {
             }
             Control::UClamp => read_cpu_uclamp(),
             Control::FpsGo => read_fpsgo(),
+            Control::Brightness => json!({
+                "level": dash_settings_get("system", "screen_brightness")
+                    .and_then(|value| value.parse::<u16>().ok())
+            }),
             Control::GpuRange => json!({
                 "min": gpu_get_min_freq_mhz(),
                 "max": gpu_get_max_freq_mhz()
@@ -329,6 +335,7 @@ impl Hardware for Adapter {
             }
             (Control::UClamp, Target::UClamp { min, max }) => set_cpu_uclamp(*min, *max),
             (Control::FpsGo, Target::FpsGo(enabled)) => set_fpsgo_enabled(*enabled),
+            (Control::Brightness, Target::Brightness(level)) => set_screen_brightness(*level),
             (Control::CpuCores, Target::CpuCores(mask)) => {
                 set_cpu_manual(true)?;
                 apply_saved_cpu_mask(*mask as i32)?;
@@ -352,6 +359,10 @@ impl Hardware for Adapter {
                 Some(gpu_range_configured(*min as i32, *max as i32))
             }
             (Control::Touch, Target::Touch(v)) => Some(touch_profile_is_live(*v as i32)),
+            (Control::Brightness, Target::Brightness(v)) => Some(
+                dash_settings_get("system", "screen_brightness").as_deref()
+                    == Some(v.to_string().as_str()),
+            ),
             _ => None,
         }
     }
@@ -449,6 +460,13 @@ impl Hardware for Adapter {
                 Control::FpsGo => {
                     if let Some(enabled) = saved.live.get("enabled").and_then(Value::as_i64) {
                         set_fpsgo_enabled(enabled != 0)?;
+                    }
+                }
+                Control::Brightness => {
+                    if let Some(level) = saved.live.get("level").and_then(Value::as_u64)
+                        && (1..=255).contains(&level)
+                    {
+                        set_screen_brightness(level as u16)?;
                     }
                 }
             }
@@ -775,6 +793,9 @@ fn capabilities() -> Result<Capabilities, String> {
     caps.manual_cores = Path::new("/sys/devices/system/cpu/cpu1/online").exists();
     caps.uclamp = uclamp_supported();
     caps.fpsgo = fpsgo_supported();
+    // The setting is what the backlight adapter writes, so its presence is
+    // the capability, exactly like the FPSGO node above.
+    caps.brightness = dash_settings_get("system", "screen_brightness").is_some();
     Ok(caps)
 }
 fn capabilities_json() -> Result<Value, String> {
@@ -785,7 +806,7 @@ fn capabilities_json() -> Result<Value, String> {
     }
     Ok(
         json!({"touch":caps.touch,"gpu":caps.gpu,"gpuFrequencies":caps.gpu_frequencies,"refresh":caps.refresh,"cpu":cpu,"cores":caps.manual_cores,
-            "uclamp":caps.uclamp,"fpsgo":caps.fpsgo}),
+            "uclamp":caps.uclamp,"fpsgo":caps.fpsgo,"brightness":caps.brightness}),
     )
 }
 /// The package currently in the foreground, resolved the same way the per-app
@@ -1175,6 +1196,8 @@ where
         && let Some(conditional) = r.stack.active(
             crate::usb("online") == "1",
             crate::screen_is_on() == Some(true),
+            crate::battery("capacity").trim().parse().ok(),
+            crate::local_hour(),
         )
     {
         profile = Some(conditional.profile().clone());
@@ -1221,6 +1244,8 @@ fn status(r: &Runtime) -> Value {
         .active(
             crate::usb("online") == "1",
             crate::screen_is_on() == Some(true),
+            crate::battery("capacity").trim().parse().ok(),
+            crate::local_hour(),
         )
         .map(|c| c.json());
     json!({"config":r.config.json(),"status":state,"owner":owner,"foreground":foreground,"controls":controls,"refused":refused,"error":r.config_error.as_ref().or(r.error.as_ref()),"watching":r.watching,"serviceEnabled":service_control::enabled(),"conditional":conditional})

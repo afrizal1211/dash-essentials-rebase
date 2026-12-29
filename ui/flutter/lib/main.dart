@@ -2153,8 +2153,20 @@ class _OverlaySliderRow extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: <Widget>[
-            Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
-            Text(valueText, style: TextStyle(color: colors.onSurfaceVariant)),
+            Flexible(
+              child: Text(
+                label,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                valueText,
+                textAlign: TextAlign.end,
+                style: TextStyle(color: colors.onSurfaceVariant),
+              ),
+            ),
           ],
         ),
         Slider(

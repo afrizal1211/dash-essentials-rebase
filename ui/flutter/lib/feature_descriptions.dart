@@ -83,6 +83,11 @@ const Map<String, FeatureDescription> kFeatureDescriptions = <String, FeatureDes
     'Scheduler uclamp minimums for CPU capacity while this app runs.',
     'uclamp raises the scheduler\'s perceived capacity of the app\'s tasks so they land on faster cores sooner. A softer alternative to pinning frequencies. Restored on app exit.',
   ),
+  'perapp.brightness': FeatureDescription(
+    'Panel brightness',
+    'The backlight level this app runs at.',
+    'Sets the display brightness (1-255) while the app is in front, through the same system setting the stock slider writes. Useful for a dim game or a bright camera app. The level from before the profile is restored when you leave.',
+  ),
   'perapp.frame_scheduler': FeatureDescription(
     'Frame scheduler',
     'FPS metering and frame-time targets for this app.',

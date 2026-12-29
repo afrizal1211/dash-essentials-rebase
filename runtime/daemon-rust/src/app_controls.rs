@@ -56,6 +56,8 @@ pub(super) enum Control {
     UClamp,
     /// MediaTek FPSGO frame-deadline scheduling.
     FpsGo,
+    /// The panel backlight level, 1..=255 through the system setting.
+    Brightness,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +84,8 @@ pub(super) enum Target {
         max: u32,
     },
     FpsGo(bool),
+    /// The panel backlight level, 1..=255.
+    Brightness(u16),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -112,6 +116,8 @@ pub(super) struct Capabilities {
     pub uclamp: bool,
     /// /sys/kernel/fpsgo/common/fpsgo_enable is published by the FPSGO module.
     pub fpsgo: bool,
+    /// The system brightness setting exists, so the backlight can be owned.
+    pub brightness: bool,
 }
 
 impl Capabilities {
@@ -142,6 +148,9 @@ impl Capabilities {
                     self.uclamp && *min <= 1024 && *max <= 1024 && min <= max
                 }
                 (Control::FpsGo, Target::FpsGo(_)) => self.fpsgo,
+                (Control::Brightness, Target::Brightness(value)) => {
+                    self.brightness && (1..=255).contains(value)
+                }
                 _ => false,
             };
             if !supported {
@@ -178,14 +187,29 @@ impl Profile {
         fields(
             value,
             &[
-                "enabled", "touch", "refresh", "gpu", "gpuRange", "cpu", "cores", "uclamp", "fpsgo",
+                "enabled",
+                "touch",
+                "refresh",
+                "gpu",
+                "gpuRange",
+                "cpu",
+                "cores",
+                "uclamp",
+                "fpsgo",
+                "brightness",
             ],
         )?;
         let mut profile = Self {
             enabled: boolean(value, "enabled")?,
             ..Self::default()
         };
-        for (key, max) in [("touch", 3), ("gpu", 3), ("cores", 255), ("refresh", 120)] {
+        for (key, max) in [
+            ("touch", 3),
+            ("gpu", 3),
+            ("cores", 255),
+            ("refresh", 120),
+            ("brightness", 255),
+        ] {
             if value.get(key).is_none_or(Value::is_null) {
                 continue;
             }
@@ -196,6 +220,11 @@ impl Profile {
                 "cores" if number & 1 != 0 => (Control::CpuCores, Target::CpuCores(number as u8)),
                 "refresh" if matches!(number, 0 | 60 | 90 | 120) => {
                     (Control::Refresh, Target::Refresh(number as u16))
+                }
+                // Zero is not a usable backlight: the panel would be dark and
+                // the device would look powered off.
+                "brightness" if (1..=255).contains(&number) => {
+                    (Control::Brightness, Target::Brightness(number as u16))
                 }
                 _ => return Err(format!("invalid {key}")),
             };
@@ -315,6 +344,9 @@ impl Profile {
                 }
                 (Control::FpsGo, Target::FpsGo(enabled)) => {
                     value["fpsgo"] = json!(enabled);
+                }
+                (Control::Brightness, Target::Brightness(level)) => {
+                    value["brightness"] = json!(level);
                 }
                 _ => unreachable!("validated control-target pair"),
             }
@@ -461,6 +493,7 @@ pub(super) fn control_bit(control: &Control) -> u32 {
         Control::UClamp => 1 << 6,
         Control::FpsGo => 1 << 7,
         Control::GpuRange => 1 << 8,
+        Control::Brightness => 1 << 9,
     }
 }
 
@@ -1327,6 +1360,27 @@ mod tests {
         assert_eq!(Profile::parse(&p.json()).unwrap(), p);
         let caps = Capabilities {
             fpsgo: true,
+            ..Default::default()
+        };
+        caps.validate(&p).unwrap();
+        assert!(Capabilities::default().validate(&p).is_err());
+    }
+    #[test]
+    fn a_brightness_profile_round_trips_and_refuses_a_dark_panel() {
+        let p = Profile::parse(&json!({"enabled":true,"brightness":120})).unwrap();
+        assert_eq!(
+            p.controls.get(&Control::Brightness),
+            Some(&Target::Brightness(120))
+        );
+        assert_eq!(Profile::parse(&p.json()).unwrap(), p);
+        // The full range is accepted, and zero is not: a dark panel is not a
+        // setting a profile may leave behind.
+        assert!(Profile::parse(&json!({"brightness":1})).is_ok());
+        assert!(Profile::parse(&json!({"brightness":255})).is_ok());
+        assert!(Profile::parse(&json!({"brightness":0})).is_err());
+        assert!(Profile::parse(&json!({"brightness":256})).is_err());
+        let caps = Capabilities {
+            brightness: true,
             ..Default::default()
         };
         caps.validate(&p).unwrap();

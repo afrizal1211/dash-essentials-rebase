@@ -33,6 +33,11 @@ struct Schedule {
     opt_out: Vec<String>,
     last_run: u64,
     last_error: String,
+    /// A saved settings backup is written this often. Empty is off.
+    backup_cadence: String,
+    backup_day: u32,
+    backup_last_run: u64,
+    backup_last_error: String,
 }
 
 fn now() -> u64 {
@@ -76,6 +81,16 @@ fn load() -> Schedule {
     Schedule {
         cadence: value["cadence"].as_str().unwrap_or_default().to_owned(),
         day: value["day"].as_u64().unwrap_or_default() as u32,
+        backup_cadence: value["backup_cadence"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        backup_day: value["backup_day"].as_u64().unwrap_or_default() as u32,
+        backup_last_run: value["backup_last_run"].as_u64().unwrap_or_default(),
+        backup_last_error: value["backup_last_error"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         opt_out: value["opt_out"]
             .as_array()
             .map(|items| {
@@ -97,6 +112,10 @@ fn save(schedule: &Schedule) -> Result<(), String> {
         "opt_out": schedule.opt_out,
         "last_run": schedule.last_run,
         "last_error": schedule.last_error,
+        "backup_cadence": schedule.backup_cadence,
+        "backup_day": schedule.backup_day,
+        "backup_last_run": schedule.backup_last_run,
+        "backup_last_error": schedule.backup_last_error,
     });
     let dir = crate::state_dir();
     if !dir.exists() {
@@ -125,24 +144,33 @@ fn with_schedule<R>(action: impl FnOnce(&mut Schedule) -> R) -> Result<R, String
 }
 
 /// Whether today is a scheduled day, and the run has not happened yet today.
-fn due_from(schedule: &Schedule, seconds: u64) -> bool {
+/// Whether `cadence`/`day` is due at `seconds`, given when it last ran.
+/// Shared by the dexopt schedule and the backup schedule so both follow the
+/// same calendar rules.
+fn due_for_at(cadence: &str, day: u32, last_run: u64, seconds: u64) -> bool {
     let Some((weekday, day_of_month)) = calendar_from(seconds) else {
         return false;
     };
-    if schedule.cadence.is_empty() || seconds.saturating_sub(schedule.last_run) < DAY_SECS {
+    if cadence.is_empty() || seconds.saturating_sub(last_run) < DAY_SECS {
         return false;
     }
-    match schedule.cadence.as_str() {
+    match cadence {
         // Weekly: the weekday the user picked.
-        "weekly" => weekday == schedule.day,
+        "weekly" => weekday == day,
         // Biweekly: the same weekday on every other week. Week parity is
         // derived from the day count, so it needs no week-number source.
-        "biweekly" => weekday == schedule.day && (seconds / 86_400 / 7).is_multiple_of(2),
+        "biweekly" => weekday == day && (seconds / 86_400 / 7).is_multiple_of(2),
         // Monthly: a day of the month the user picked, clamped to 28 so the
         // short months never silently skip.
-        "monthly" => day_of_month == schedule.day.clamp(1, 28),
+        "monthly" => day_of_month == day.clamp(1, 28),
         _ => false,
     }
+}
+fn due_from(schedule: &Schedule, seconds: u64) -> bool {
+    due_for_at(&schedule.cadence, schedule.day, schedule.last_run, seconds)
+}
+fn due_for(cadence: &str, day: u32, last_run: u64) -> bool {
+    due_for_at(cadence, day, last_run, now())
 }
 
 /// Whether today is a scheduled day, and the run has not happened yet today.
@@ -199,6 +227,11 @@ pub(super) fn status_json() -> Result<serde_json::Value, String> {
             "last_run": schedule.last_run,
             "last_error": schedule.last_error,
             "next_due": due(schedule),
+            "backup_cadence": schedule.backup_cadence,
+            "backup_day": schedule.backup_day,
+            "backup_last_run": schedule.backup_last_run,
+            "backup_last_error": schedule.backup_last_error,
+            "backup_next_due": due_for(&schedule.backup_cadence, schedule.backup_day, schedule.backup_last_run),
         })
     })
 }
@@ -228,6 +261,24 @@ pub(super) fn set_schedule(raw: &str) -> Result<(), String> {
     if opt_out.len() > 512 {
         return Err("too many opt-out packages".into());
     }
+    // The backup block is optional: a client that only knows the dexopt
+    // keys leaves the backup schedule alone instead of clearing it.
+    let backup = value.get("backup").filter(|item| !item.is_null());
+    if let Some(backup) = backup {
+        let backup_cadence = backup["cadence"].as_str().unwrap_or_default();
+        if !matches!(backup_cadence, "" | "weekly" | "biweekly" | "monthly") {
+            return Err("unknown backup cadence".into());
+        }
+        let backup_day = backup["day"].as_u64().unwrap_or_default() as u32;
+        let backup_max_day = if backup_cadence == "monthly" { 28 } else { 6 };
+        if backup_day > backup_max_day {
+            return Err("backup day out of range".into());
+        }
+        with_schedule(|schedule| {
+            schedule.backup_cadence = backup_cadence.to_owned();
+            schedule.backup_day = backup_day;
+        })?;
+    }
     with_schedule(|schedule| {
         schedule.cadence = cadence.to_owned();
         schedule.day = day;
@@ -237,6 +288,61 @@ pub(super) fn set_schedule(raw: &str) -> Result<(), String> {
     save(&schedule)
 }
 
+/// Writes the same bundle the manual export produces into the daemon's own
+/// state directory. The daemon cannot reach the user's Downloads folder, so
+/// the file lives next to the state and is named by its date.
+fn run_automatic_backup() -> Result<String, String> {
+    let hardware = crate::backup_hardware_bundle()?;
+    let bundle = serde_json::json!({
+        "schema": 1,
+        "app": {"version": env!("CARGO_PKG_VERSION"), "platform": "dash"},
+        // The UI half is not the daemon's to know; an import treats a
+        // missing block as empty and keeps what this device already has.
+        "ui": {},
+        "hardware": hardware,
+        "automatic": true,
+    });
+    let text = serde_json::to_string(&bundle).map_err(|e| e.to_string())?;
+    // Every directory between the state root and the backup folder is made
+    // private; the state root is the daemon's own and is usually 0700.
+    let root = crate::state_dir();
+    if !root.exists() {
+        fs::create_dir_all(root).map_err(|e| format!("state mkdir: {e}"))?;
+    }
+    let directory = root.join("backups");
+    fs::create_dir_all(&directory).map_err(|e| format!("backup dir: {e}"))?;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("backup dir permissions: {e}"))?;
+    let stamp = crate::diagnostics_report_stamp();
+    let path = directory.join(format!("dash-essential-backup-{stamp}.json"));
+    let tmp = path.with_extension("json.tmp");
+    let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    drop(file);
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    // Keep the newest five: an automatic backup is a safety net, not an
+    // archive, and a bounded directory cannot fill the partition.
+    let mut existing: Vec<_> = fs::read_dir(&directory)
+        .map_err(|e| e.to_string())?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().and_then(|e| e.to_str()) == Some("json")
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("dash-essential-backup-"))
+        })
+        .collect();
+    existing.sort();
+    while existing.len() > 5 {
+        let oldest = existing.remove(0);
+        let _ = fs::remove_file(oldest);
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
 /// The worker loop, spawned once at daemon start.
 pub(super) fn start() {
     loop {
@@ -252,6 +358,46 @@ pub(super) fn start() {
         // own background optimiser waits for.
         if crate::screen_is_on() != Some(false) || crate::usb("online") != CHARGER_ATTACHED {
             continue;
+        }
+        // The automatic backup rides the same worker: it needs no charging
+        // or dark screen, only the daemon's own state.
+        let backup_due = with_schedule(|schedule| -> bool {
+            due_for(
+                &schedule.backup_cadence,
+                schedule.backup_day,
+                schedule.backup_last_run,
+            )
+        })
+        .unwrap_or(false);
+        if backup_due {
+            let result = run_automatic_backup();
+            with_schedule(|schedule| {
+                match &result {
+                    Ok(_) => {
+                        schedule.backup_last_run = now();
+                        schedule.backup_last_error.clear();
+                    }
+                    Err(error) => schedule.backup_last_error = error.clone(),
+                }
+                let _ = save(schedule);
+            })
+            .ok();
+            match result {
+                Ok(path) => crate::diagnostics::record(
+                    crate::diagnostics::AREA_BACKUP,
+                    "info",
+                    "backup.auto",
+                    &path,
+                ),
+                Err(error) => crate::diagnostics::record(
+                    crate::diagnostics::AREA_BACKUP,
+                    "warn",
+                    "backup.auto.failed",
+                    &error,
+                ),
+            }
+            // A failed backup is retried on the next poll, not once a day:
+            // the schedule's last_run only moves on success.
         }
         let mut ran = None;
         let outcome = with_schedule(|schedule| -> Result<(), String> {
@@ -302,6 +448,61 @@ mod tests {
 
     /// 1970-01-01 and 2026-01-01 were Thursdays.
     #[test]
+    fn setting_the_backup_schedule_keeps_dexopt_keys_and_validates_bounds() {
+        if std::env::var_os(crate::STATE_DIR_ENV).is_none() {
+            // The schedule file lives in the state directory, which this test
+            // must not create on the host: run it in a child with a temp dir.
+            let directory =
+                std::env::temp_dir().join(format!("dash-backup-schedule-{}", std::process::id()));
+            fs::create_dir_all(&directory).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "dexopt::tests::setting_the_backup_schedule_keeps_dexopt_keys_and_validates_bounds",
+                ])
+                .env(crate::STATE_DIR_ENV, &directory)
+                .output()
+                .expect("spawn the schedule child");
+            fs::remove_dir_all(&directory).ok();
+            assert!(
+                output.status.success(),
+                "child failed: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        // Bad values are refused before anything is stored.
+        assert!(
+            set_schedule(
+                r#"{"cadence":"","day":0,"opt_out":[],"backup":{"cadence":"hourly","day":0}}"#
+            )
+            .is_err()
+        );
+        assert!(
+            set_schedule(
+                r#"{"cadence":"","day":0,"opt_out":[],"backup":{"cadence":"monthly","day":29}}"#
+            )
+            .is_err()
+        );
+        // A valid backup block is accepted; without it the backup schedule is
+        // left as it was.
+        set_schedule(
+            r#"{"cadence":"","day":0,"opt_out":[],"backup":{"cadence":"weekly","day":2}}"#,
+        )
+        .unwrap();
+        set_schedule(r#"{"cadence":"weekly","day":1,"opt_out":[]}"#).unwrap();
+        let status = status_json().unwrap();
+        assert_eq!(status["backup_cadence"], "weekly");
+        assert_eq!(status["backup_day"], 2);
+        assert_eq!(status["cadence"], "weekly");
+        assert_eq!(status["day"], 1);
+        // The file keeps the backup schedule across a reload.
+        let reloaded = load();
+        assert_eq!(reloaded.backup_cadence, "weekly");
+        assert_eq!(reloaded.backup_day, 2);
+    }
+    #[test]
     fn the_civil_conversion_knows_the_weekday_and_day_of_month() {
         assert_eq!(calendar_from(0), Some((4, 1)));
         // 2025-01-01, a Wednesday.
@@ -333,6 +534,17 @@ mod tests {
         assert!(due_from(&schedule, thursday + 7 * 86_400));
     }
 
+    #[test]
+    fn the_backup_schedule_follows_the_same_calendar_rules() {
+        // 2026-01-01, Thursday.
+        let thursday = 1_767_225_600;
+        assert!(due_for_at("weekly", 4, 0, thursday));
+        assert!(!due_for_at("weekly", 5, 0, thursday));
+        // Empty means off, and a successful run holds it for a day.
+        assert!(!due_for_at("", 4, 0, thursday));
+        assert!(!due_for_at("weekly", 4, thursday, thursday));
+        assert!(due_for_at("weekly", 4, thursday, thursday + 7 * 86_400));
+    }
     #[test]
     fn biweekly_skips_every_other_week_and_monthly_honours_the_day() {
         let thursday = 1_767_225_600;

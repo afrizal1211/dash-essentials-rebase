@@ -6,6 +6,28 @@ The sections below `## 1.18.5` are the upstream Rodin Essential release
 history, kept verbatim as the record of the project this tree is a port of.
 The port's own changes are at the top.
 
+## 1.23.22
+
+### Added
+- Conditional profiles can follow the battery level and the time of day, not
+  only charging and screen state: a battery window (min/max percent) and a
+  time window (start/end hour, wrapping midnight) are edited in the profile
+  editor and ranked below charging and screen conditions.
+- A read-only subsystem self-test (`ACTION diag.selftest`) checks every
+  subsystem the daemon drives and is shown in Diagnostics with one row per
+  subsystem and a summary.
+- The settings backup can run automatically on a weekly, biweekly or monthly
+  schedule. The daemon writes the bundle into its own state folder and keeps
+  the newest five; the schedule is edited next to the dexopt schedule.
+- Per-app profiles can set the panel brightness (1-255) while an app is in
+  front, restored when it leaves.
+
+### Fixed
+- Rows with a long label next to a value no longer overflow at large text
+  sizes on the Charging, Mali GPU and Settings screens.
+- A ListTile inside a SurfaceCard no longer trips the invisible-ink assertion;
+  the card now provides the Material its children paint on.
+
 ## 1.23.21 — Betelgeuse
 ### Fixed
 - The one-line FPS overlay shows GPU utilization again. The light snapshot

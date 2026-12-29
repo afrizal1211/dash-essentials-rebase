@@ -1255,6 +1255,50 @@ class _PerAppEditorState extends State<_PerAppEditor> {
               ),
             ),
           ),
+        if (widget.capabilities['brightness'] == true)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: SurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const _PerAppSectionTitle(
+                    title: 'Panel brightness',
+                    icon: Icons.brightness_6_rounded,
+                    accent: Color(0xFFFFD54F),
+                    featureId: 'perapp.brightness',
+                  ),
+                  const SizedBox(height: 14),
+                  _choice(
+                    'Brightness',
+                    _draft['brightness'] == null ? null : 'manual',
+                    const <String, String>{'manual': 'Set a backlight level'},
+                    (String? v) => _set('brightness', v == null ? null : 120),
+                  ),
+                  if (_draft['brightness'] != null) ...<Widget>[
+                    Text(
+                      'Level ${_draft['brightness']} of 255',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    Slider(
+                      min: 1,
+                      max: 255,
+                      divisions: 254,
+                      value: (_draft['brightness'] as num).toDouble().clamp(1, 255),
+                      onChanged: widget.busy || _saving
+                          ? null
+                          : (double value) => _set('brightness', value.round()),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'The stock brightness slider writes the same setting. Level 0 is refused: the panel would go dark.',
+                      style: TextStyle(fontSize: 11, height: 1.4),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         const SizedBox(height: 16),
         Text(
           _saving

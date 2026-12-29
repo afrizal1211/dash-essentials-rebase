@@ -579,16 +579,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   const SizedBox(width: 7),
-                  Text(
-                    'ACTIVE STYLE PREVIEW',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.1,
-                      color: config.activeAccent,
+                  Expanded(
+                    child: Text(
+                      'ACTIVE STYLE PREVIEW',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.1,
+                        color: config.activeAccent,
+                      ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 7),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
