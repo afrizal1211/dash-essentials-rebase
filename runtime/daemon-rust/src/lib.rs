@@ -4780,6 +4780,11 @@ fn run_settings_command(args: &[&str]) -> Result<String, String> {
 }
 
 fn set_sunlight(enabled: bool) -> Result<(), String> {
+    // Sunlight shifts the backlight through the same setting a per-app
+    // profile owns, so it must not take the panel back from that profile.
+    if app_runtime::owns_brightness() {
+        return Err("the foreground app's Per-App Controls profile owns the backlight".into());
+    }
     service_control::remember("display.hal", serde_json::json!(true))?;
     if enabled {
         let current = run_settings_command(&["get", "system", "screen_brightness"])?
@@ -5338,6 +5343,11 @@ fn reassert_runtime_state(force_touch: bool) -> Result<(), String> {
 }
 
 fn restore_sunlight(state: &PersistedState) {
+    // A per-app profile owns the backlight; restoring the global sunlight
+    // intent would move it out from under the app that is in front.
+    if app_runtime::owns_brightness() {
+        return;
+    }
     if state.sunlight == 1 {
         if vendor_binder::set_display_feature(12, 1, 255) {
             DISPLAY_SUNLIGHT_STATE.store(1, Ordering::Release);
@@ -5566,14 +5576,22 @@ fn restore_persisted_state() {
         let _ = set_zram_swappiness(state.zram_swappiness);
     }
 
-    if !state.zram_algorithm.is_empty() && zram_get_algorithm() != state.zram_algorithm {
+    // A per-app profile owns the ZRAM compression and size too while it is
+    // in effect: rewriting either resets the swap device, which would drop
+    // the foreground app's ZRAM profile (and its swapped pages).
+    let per_app_zram = app_runtime::owns_swappiness();
+
+    if !state.zram_algorithm.is_empty()
+        && !per_app_zram
+        && zram_get_algorithm() != state.zram_algorithm
+    {
         let _ = set_zram_algorithm(&state.zram_algorithm);
     }
 
     // Changing either compression or disksize resets the live swap device.
     // Repeated late-boot restores must therefore be idempotent: a matching
     // saved ZRAM configuration is left completely untouched.
-    if state.zram_size_mb >= 0 && zram_get_disksize_mb() != state.zram_size_mb {
+    if state.zram_size_mb >= 0 && !per_app_zram && zram_get_disksize_mb() != state.zram_size_mb {
         let _ = set_zram_size(state.zram_size_mb);
     }
 
@@ -5832,23 +5850,23 @@ fn reassert_persisted_governors() {
         let _ = set_io_scheduler(&state.io);
     }
 
+    let per_app_zram = app_runtime::owns_swappiness();
     let desired_zram_alg = if !state.zram_algorithm.is_empty() {
         state.zram_algorithm.as_str()
     } else {
         "lz4"
     };
-    if !state.zram_algorithm.is_empty() && zram_get_algorithm() != desired_zram_alg {
+    if !per_app_zram && !state.zram_algorithm.is_empty() && zram_get_algorithm() != desired_zram_alg
+    {
         let _ = set_zram_algorithm(desired_zram_alg);
     }
 
-    if state.zram_swappiness >= 0
-        && !app_runtime::owns_swappiness()
-        && zram_get_swappiness() != state.zram_swappiness
+    if state.zram_swappiness >= 0 && !per_app_zram && zram_get_swappiness() != state.zram_swappiness
     {
         let _ = set_zram_swappiness(state.zram_swappiness);
     }
 
-    if state.zram_size_mb > 0 && zram_get_disksize_mb() != state.zram_size_mb {
+    if state.zram_size_mb > 0 && !per_app_zram && zram_get_disksize_mb() != state.zram_size_mb {
         let _ = set_zram_size(state.zram_size_mb);
     }
 }

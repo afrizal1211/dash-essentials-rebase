@@ -30,6 +30,12 @@ The port's own changes are at the top.
   sizes on the Charging, Mali GPU and Settings screens.
 - A ListTile inside a SurfaceCard no longer trips the invisible-ink assertion;
   the card now provides the Material its children paint on.
+- A global command can no longer take back a control a foreground app's profile
+  owns: the backlight and both GPU window writers (level and range) are now
+  gated like touch, CPU and swappiness already were. Sunlight and the Game
+  Space session restore also leave the backlight alone while a profile owns it,
+  and the late-boot restore no longer resets ZRAM size or compression under an
+  owning profile.
 
 ## 1.23.21 — Betelgeuse
 ### Fixed
