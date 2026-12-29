@@ -5,7 +5,7 @@ DASH_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DASH_MODULE="$DASH_ROOT/android/kernelsu-next/module.prop"
 DASH_MANIFEST="$DASH_ROOT/android/package/AndroidManifest.xml"
 DASH_FLUTTER="$DASH_ROOT/ui/flutter/pubspec.yaml"
-DASH_MAIN="$DASH_ROOT/ui/flutter/lib/main.dart"
+DASH_SUPPORT="$DASH_ROOT/ui/flutter/lib/screens/support_screen.dart"
 DASH_DAEMON="$DASH_ROOT/runtime/daemon-rust/src/lib.rs"
 DASH_HOST="$DASH_ROOT/runtime/host-rust/src/backend_bridge.rs"
 
@@ -52,7 +52,7 @@ if ! grep -Fq "const String dashVersionName = '$DASH_CARGO_VERSION';" \
     "$DASH_ROOT/ui/flutter/lib/release_identity.dart" \
     || ! grep -Fq "const int dashVersionCode = $DASH_MODULE_CODE;" \
     "$DASH_ROOT/ui/flutter/lib/release_identity.dart" \
-    || ! grep -Fq "version: 'v\$dashVersionName'" "$DASH_MAIN"; then
+    || ! grep -Fq "version: 'v\$dashVersionName'" "$DASH_SUPPORT"; then
     echo "In-app release label is not synchronized" >&2
     exit 1
 fi

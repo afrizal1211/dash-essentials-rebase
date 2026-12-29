@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.neeschal.dashessential"
-    android:versionCode="12321"
-    android:versionName="1.23.21">
+    android:versionCode="12322"
+    android:versionName="1.23.22">
 
     <uses-sdk
         android:minSdkVersion="31"
