@@ -648,6 +648,7 @@ pub unsafe extern "C" fn dash_backend_app_controls_exchange(
         || command == "ACTION app.reset_all"
         || command == "GET logs"
         || command == "GET health"
+        || command == "ACTION diag.selftest"
         || command == "GET save.bundle"
         || command.starts_with("SET import.chunk ")
         || command == "ACTION import.apply"

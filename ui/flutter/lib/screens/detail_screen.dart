@@ -1517,7 +1517,10 @@ class SurfaceCard extends StatelessWidget {
       width: double.infinity,
       padding: padding,
       decoration: decoration,
-      child: child,
+      // A transparent Material sits inside the decoration so a ListTile in a
+      // card paints its ink on the card itself instead of asserting that the
+      // decorated box would hide it. The surface color is not painted twice.
+      child: Material(type: MaterialType.transparency, child: child),
     );
 
     return card;

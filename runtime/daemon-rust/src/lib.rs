@@ -1228,6 +1228,21 @@ fn set_fpsgo_enabled(enabled: bool) -> Result<(), String> {
         Err(format!("fpsgo_enable verify {actual}"))
     }
 }
+/// Sets the panel backlight through the system setting, the same value the
+/// stock brightness slider writes, and verifies it landed.
+fn set_screen_brightness(level: u16) -> Result<(), String> {
+    if !(1..=255).contains(&level) {
+        return Err("brightness must be 1..255".into());
+    }
+    dash_settings_put("screen_brightness", &level.to_string())?;
+    let readback = dash_settings_get("system", "screen_brightness");
+    if readback.as_deref() == Some(level.to_string().as_str()) {
+        Ok(())
+    } else {
+        Err(format!("screen_brightness verify {readback:?}"))
+    }
+}
+
 fn cpu_policy_default_range(policy: i32) -> Option<(i32, i32)> {
     match policy {
         0 => Some((300, 2100)),
@@ -4321,6 +4336,13 @@ const EXPORT_BUNDLE_BUDGET: usize = 700_000;
 /// value leaves through the same parser a manual change or a boot restore
 /// uses, so export can never carry a shape import cannot replay.
 fn save_bundle() -> Result<serde_json::Value, String> {
+    backup_hardware_bundle()
+}
+
+/// The restorable hardware half of a settings backup. Shared by
+/// `GET save.bundle` (the manual export) and the scheduled automatic backup,
+/// so both always carry exactly the same domains.
+fn backup_hardware_bundle() -> Result<serde_json::Value, String> {
     let global = {
         let state = persisted_state()
             .lock()
@@ -8832,6 +8854,22 @@ fn diagnostics_report_stamp() -> String {
     format!("{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}{second:02}")
 }
 
+/// The current local hour (0..=23), used by conditional profiles' time
+/// windows. The offset comes from libc so DST and the device's zone apply.
+fn local_hour() -> Option<u8> {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let time = seconds as libc::time_t;
+    let mut local: libc::tm = unsafe { std::mem::zeroed() };
+    let converted = unsafe { libc::localtime_r(&time, &mut local) };
+    if converted.is_null() || !(0..=23).contains(&local.tm_hour) {
+        return None;
+    }
+    Some(local.tm_hour as u8)
+}
+
 /// The report as plain text: what the device is, what the daemon is doing,
 /// and every recorded event, newest first.
 fn diagnostics_report_text() -> String {
@@ -8893,9 +8931,217 @@ fn diagnostics_report_export() -> Result<serde_json::Value, String> {
     Err(format!("could not write the report: {}", tried.join("; ")))
 }
 
+/// One entry of the self-test: what was checked, whether the device has it,
+/// and what was actually read.
+fn selftest_entry(name: &str, state: &str, detail: String) -> serde_json::Value {
+    serde_json::json!({"name": name, "state": state, "detail": detail})
+}
+
+/// Counts entries by state so the UI can show a single line. States outside
+/// the known vocabulary are counted as `other` instead of being dropped.
+fn selftest_summary(checks: &[serde_json::Value]) -> serde_json::Value {
+    let mut summary =
+        serde_json::json!({"ok": 0, "drift": 0, "unsupported": 0, "idle": 0, "other": 0});
+    for check in checks {
+        let state = check["state"].as_str().unwrap_or("other");
+        let key = if matches!(state, "ok" | "drift" | "unsupported" | "idle") {
+            state
+        } else {
+            "other"
+        };
+        let current = summary[key].as_u64().unwrap_or(0);
+        summary[key] = serde_json::json!(current + 1);
+    }
+    summary
+}
+
+/// A read-only pass over every subsystem the daemon drives: does this device
+/// have it, and is what it holds what the daemon asked it to hold. Nothing is
+/// written and no control is touched, so it is safe to run at any time.
+fn diagnostics_selftest_json() -> serde_json::Value {
+    let mut checks = Vec::new();
+    let service = if !service_control::enabled() {
+        ("off", "disabled by the user")
+    } else if service_control::active() {
+        ("ok", "running")
+    } else {
+        ("drift", "enabled but not running")
+    };
+    checks.push(selftest_entry(
+        "service",
+        service.0,
+        format!(
+            "configured={} enabled={} active={} ({})",
+            service_control::configured(),
+            service_control::enabled(),
+            service_control::active(),
+            service.1
+        ),
+    ));
+    // Each CPU cluster: a frequency table means the cluster exists, and its
+    // current limits must be ordered.
+    for policy in [0, 4, 7] {
+        let table = cpu_available_frequencies(policy);
+        let name = format!("cpu-policy-{policy}");
+        if table.is_empty() {
+            checks.push(selftest_entry(
+                &name,
+                "unsupported",
+                format!("policy {policy}: no frequency table"),
+            ));
+            continue;
+        }
+        let (state, detail) = match (
+            read_cpu_cluster_limit(policy, "scaling_min_freq"),
+            read_cpu_cluster_limit(policy, "scaling_max_freq"),
+        ) {
+            (Ok(min), Ok(max)) if min <= max => (
+                "ok",
+                format!("policy {policy}: {min}-{max} kHz, {} steps", table.len()),
+            ),
+            (Ok(min), Ok(max)) => (
+                "drift",
+                format!("policy {policy}: min {min} kHz exceeds max {max} kHz"),
+            ),
+            (min, max) => (
+                "drift",
+                format!("policy {policy}: limits unreadable min={min:?} max={max:?}"),
+            ),
+        };
+        checks.push(selftest_entry(&name, state, detail));
+    }
+    let profile = PERFORMANCE_STATE.load(Ordering::Acquire);
+    if gpu_top_hz() == 0 || gpu_floor_hz() == 0 {
+        checks.push(selftest_entry(
+            "gpu",
+            "unsupported",
+            "no GPU operating-point table".into(),
+        ));
+    } else {
+        let armed = gpu_profile_configured(profile.max(0));
+        let verified = gpu_profile_verified(profile.max(0));
+        let target = gpu_hz_to_mhz(gpu_profile_target_hz(profile.max(0)));
+        let (state, detail) = if !armed {
+            ("idle", format!("profile {profile}: no target armed"))
+        } else if verified {
+            (
+                "ok",
+                format!(
+                    "profile {profile}: {target} MHz target, live {} MHz",
+                    gpu_get_cur_freq_mhz()
+                ),
+            )
+        } else {
+            (
+                "drift",
+                format!(
+                    "profile {profile}: {target} MHz target, live {} MHz",
+                    gpu_get_cur_freq_mhz()
+                ),
+            )
+        };
+        checks.push(selftest_entry("gpu", state, detail));
+    }
+    let touch = persisted_state()
+        .lock()
+        .map(|state| state.touch)
+        .unwrap_or(0);
+    if dash_htsr_present() || touch_panel_code() != 0 {
+        let live = touch_profile_is_live(touch);
+        checks.push(selftest_entry(
+            "touch",
+            if live { "ok" } else { "drift" },
+            format!(
+                "profile {touch}: {}",
+                if live { "in effect" } else { "not in effect" }
+            ),
+        ));
+    } else {
+        checks.push(selftest_entry(
+            "touch",
+            "unsupported",
+            "no touch panel".into(),
+        ));
+    }
+    let backlight = [
+        "/sys/class/leds/lcd-backlight/brightness",
+        "/sys/class/backlight/lcd-backlight/actual_brightness",
+        "/sys/class/backlight/lcd-backlight/brightness",
+    ]
+    .iter()
+    .find_map(|path| read_node_text(path).ok().map(|value| (*path, value)));
+    match backlight {
+        Some((path, value)) => checks.push(selftest_entry(
+            "display",
+            "ok",
+            format!("{} = {}", path, value.trim()),
+        )),
+        None => checks.push(selftest_entry(
+            "display",
+            "unsupported",
+            "no backlight node".into(),
+        )),
+    }
+    checks.push(match charging_fcc_path() {
+        Some(path) => selftest_entry("charging", "ok", format!("{}", path.display())),
+        None => selftest_entry("charging", "unsupported", "no charge limit node".into()),
+    });
+    let zram = zram_get_disksize_mb();
+    checks.push(if zram > 0 {
+        selftest_entry(
+            "zram",
+            "ok",
+            format!(
+                "{zram} MB, {}, swappiness {}",
+                zram_get_algorithm(),
+                zram_get_swappiness()
+            ),
+        )
+    } else {
+        selftest_entry("zram", "unsupported", "zram0 has no disk size".into())
+    });
+    checks.push(match app_runtime::command("GET app.capabilities") {
+        Ok(caps) => selftest_entry(
+            "per-app",
+            "ok",
+            format!(
+                "uclamp={} fpsgo={} refresh={} brightness={}",
+                caps["uclamp"], caps["fpsgo"], caps["refresh"], caps["brightness"]
+            ),
+        ),
+        Err(error) => selftest_entry("per-app", "drift", error),
+    });
+    let hour = local_hour();
+    let battery = battery("capacity").trim().parse::<u8>().ok();
+    checks.push(selftest_entry(
+        "conditions",
+        if hour.is_some() { "ok" } else { "drift" },
+        format!(
+            "hour={:?} battery={:?} charging={} screenOn={}",
+            hour,
+            battery,
+            usb("online") == "1",
+            screen_is_on() == Some(true)
+        ),
+    ));
+    let summary = selftest_summary(&checks);
+    diagnostics::record(
+        diagnostics::AREA_SERVICE,
+        if summary["drift"].as_u64().unwrap_or(0) == 0 {
+            "info"
+        } else {
+            "warn"
+        },
+        "selftest",
+        &summary.to_string(),
+    );
+    serde_json::json!({"checks": checks, "summary": summary})
+}
+
 fn diagnostics_command(cmd: &str) -> Result<serde_json::Value, String> {
     match cmd {
         "GET logs" => Ok(diagnostics_events_json()),
+        "ACTION diag.selftest" => Ok(diagnostics_selftest_json()),
         "GET health" => Ok(diagnostics_health_json()),
         "ACTION logs.export" => diagnostics_report_export(),
         "ACTION logs.clear" => {
@@ -8936,7 +9182,10 @@ pub fn handle_command(line: &str) -> String {
     // Every control the app owns is recorded with its outcome, so a user who
     // cannot tell which feature is broken can see which command failed and
     // what the daemon answered.
-    if (cmd.starts_with("SET ") || cmd.starts_with("ACTION ")) && !cmd.starts_with("ACTION logs.") {
+    if (cmd.starts_with("SET ") || cmd.starts_with("ACTION "))
+        && !cmd.starts_with("ACTION logs.")
+        && !cmd.starts_with("ACTION diag.")
+    {
         let ok = response.starts_with("OK");
         diagnostics::record(
             diagnostics_area(cmd),
@@ -8970,6 +9219,7 @@ fn handle_command_inner(line: &str) -> String {
         || cmd == "GET health"
         || cmd == "ACTION logs.export"
         || cmd == "ACTION logs.clear"
+        || cmd == "ACTION diag.selftest"
     {
         return match diagnostics_command(cmd) {
             Ok(value) => format!("OK {value}"),
@@ -9485,6 +9735,37 @@ fn serve_loopback_client(mut stream: TcpStream) {
 
 pub fn serve_client(stream: UnixStream) {
     serve_client_with_transport(stream, 1);
+}
+
+#[cfg(test)]
+mod selftest_tests {
+    use super::*;
+
+    #[test]
+    fn the_summary_counts_every_state_and_never_drops_one() {
+        let checks = vec![
+            selftest_entry("a", "ok", String::new()),
+            selftest_entry("b", "ok", String::new()),
+            selftest_entry("c", "drift", String::new()),
+            selftest_entry("d", "unsupported", String::new()),
+            selftest_entry("e", "idle", String::new()),
+            selftest_entry("f", "invented", String::new()),
+        ];
+        let summary = selftest_summary(&checks);
+        assert_eq!(summary["ok"], 2);
+        assert_eq!(summary["drift"], 1);
+        assert_eq!(summary["unsupported"], 1);
+        assert_eq!(summary["idle"], 1);
+        assert_eq!(summary["other"], 1);
+    }
+
+    #[test]
+    fn an_entry_keeps_its_name_state_and_detail() {
+        let entry = selftest_entry("gpu", "drift", "target 1 GHz".into());
+        assert_eq!(entry["name"], "gpu");
+        assert_eq!(entry["state"], "drift");
+        assert_eq!(entry["detail"], "target 1 GHz");
+    }
 }
 
 #[cfg(test)]

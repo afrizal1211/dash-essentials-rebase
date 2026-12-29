@@ -30,6 +30,10 @@ class _ConditionalStackScreenState extends State<ConditionalStackScreen> {
   final TextEditingController _name = TextEditingController();
   int _chargingChoice = 0; // 0 any, 1 charging, 2 on battery
   int _screenChoice = 0; // 0 any, 1 on, 2 off
+  final TextEditingController _batteryMax = TextEditingController();
+  final TextEditingController _batteryMin = TextEditingController();
+  int? _timeStart; // hour 0..23
+  int? _timeEnd; // hour 0..23
   int? _touch;
   int? _gpu;
   int? _refreshRate;
@@ -43,6 +47,8 @@ class _ConditionalStackScreenState extends State<ConditionalStackScreen> {
   @override
   void dispose() {
     _name.dispose();
+    _batteryMax.dispose();
+    _batteryMin.dispose();
     super.dispose();
   }
 
@@ -57,6 +63,14 @@ class _ConditionalStackScreenState extends State<ConditionalStackScreen> {
     'While the screen is on',
     'While the screen is off',
   ];
+
+  static int? _parsePercent(String raw) {
+    final int? value = int.tryParse(raw.trim());
+    if (value == null || value < 0 || value > 100) return null;
+    return value;
+  }
+
+  static String _hourLabel(int hour) => '${hour.toString().padLeft(2, '0')}:00';
 
   Future<void> _refresh() async {
     if (_busy) return;
@@ -93,15 +107,31 @@ class _ConditionalStackScreenState extends State<ConditionalStackScreen> {
       'enabled': _draftEnabled,
       'charging': _chargingChoice == 1 ? true : _chargingChoice == 2 ? false : null,
       'screen_on': _screenChoice == 1 ? true : _screenChoice == 2 ? false : null,
+      'battery_max': _parsePercent(_batteryMax.text),
+      'battery_min': _parsePercent(_batteryMin.text),
+      'time_start': _timeStart,
+      'time_end': _timeEnd,
       'profile': profile,
     };
   }
 
   bool get _draftValid => _name.text.trim().isNotEmpty && (_touch != null || _gpu != null || _refreshRate != null);
 
+  String? get _draftError {
+    if (!_draftValid) return 'Give the profile a name and at least one control.';
+    final int? min = _parsePercent(_batteryMin.text);
+    final int? max = _parsePercent(_batteryMax.text);
+    if (_batteryMin.text.trim().isNotEmpty && min == null) return 'Battery minimum must be 0-100.';
+    if (_batteryMax.text.trim().isNotEmpty && max == null) return 'Battery maximum must be 0-100.';
+    if (min != null && max != null && min > max) return 'Battery minimum must not exceed the maximum.';
+    if ((_timeStart == null) != (_timeEnd == null)) return 'Pick both time ends or neither.';
+    return null;
+  }
+
   Future<void> _save() async {
-    if (!_draftValid) {
-      setState(() => _error = 'Give the profile a name and at least one control.');
+    final String? draftError = _draftError;
+    if (draftError != null) {
+      setState(() => _error = draftError);
       return;
     }
     setState(() {
@@ -149,6 +179,10 @@ class _ConditionalStackScreenState extends State<ConditionalStackScreen> {
       _chargingChoice = charging is bool ? (charging ? 1 : 2) : 0;
       final Object? screen = existing?['screen_on'];
       _screenChoice = screen is bool ? (screen ? 1 : 2) : 0;
+      _batteryMax.text = existing?['battery_max'] is int ? '${existing!['battery_max']}' : '';
+      _batteryMin.text = existing?['battery_min'] is int ? '${existing!['battery_min']}' : '';
+      _timeStart = existing?['time_start'] is int ? existing!['time_start'] as int : null;
+      _timeEnd = existing?['time_end'] is int ? existing!['time_end'] as int : null;
       final Map<String, dynamic>? profile = existing?['profile'] is Map
           ? Map<String, dynamic>.from(existing!['profile'] as Map)
           : null;
@@ -164,6 +198,13 @@ class _ConditionalStackScreenState extends State<ConditionalStackScreen> {
     final Object? screen = item['screen_on'];
     if (charging is bool) parts.add(charging ? 'charging' : 'on battery');
     if (screen is bool) parts.add(screen ? 'screen on' : 'screen off');
+    if (item['battery_max'] is int) parts.add('battery <= ${item['battery_max']}%');
+    if (item['battery_min'] is int) parts.add('battery >= ${item['battery_min']}%');
+    if (item['time_start'] is int && item['time_end'] is int) {
+      parts.add(
+        '${_hourLabel(item['time_start'] as int)}-${_hourLabel(item['time_end'] as int)}',
+      );
+    }
     if (parts.isEmpty) parts.add('any state');
     return parts.join(', ');
   }
@@ -252,6 +293,72 @@ class _ConditionalStackScreenState extends State<ConditionalStackScreen> {
           Text('Screen', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: colors.onSurfaceVariant)),
           const SizedBox(height: 8),
           _chips(_anyOnOff, _screenChoice, (int index) => setState(() => _screenChoice = index)),
+          const SizedBox(height: 14),
+          Text('Battery', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: colors.onSurfaceVariant)),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: _batteryMin,
+                  enabled: !_busy,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'At least (%)',
+                    hintText: 'any',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _batteryMax,
+                  enabled: !_busy,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'At most (%)',
+                    hintText: 'any',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text('Time of day', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: colors.onSurfaceVariant)),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: DropdownMenu<int?>(
+                  enabled: !_busy,
+                  initialSelection: _timeStart,
+                  label: const Text('From'),
+                  dropdownMenuEntries: <DropdownMenuEntry<int?>>[
+                    const DropdownMenuEntry<int?>(value: null, label: 'Any time'),
+                    for (int hour = 0; hour < 24; hour += 1)
+                      DropdownMenuEntry<int?>(value: hour, label: _hourLabel(hour)),
+                  ],
+                  onSelected: (int? value) => setState(() => _timeStart = value),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: DropdownMenu<int?>(
+                  enabled: !_busy,
+                  initialSelection: _timeEnd,
+                  label: const Text('To'),
+                  dropdownMenuEntries: <DropdownMenuEntry<int?>>[
+                    const DropdownMenuEntry<int?>(value: null, label: 'Any time'),
+                    for (int hour = 0; hour < 24; hour += 1)
+                      DropdownMenuEntry<int?>(value: hour, label: _hourLabel(hour)),
+                  ],
+                  onSelected: (int? value) => setState(() => _timeEnd = value),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 14),
           Text('Controls', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: colors.onSurfaceVariant)),
           const SizedBox(height: 6),

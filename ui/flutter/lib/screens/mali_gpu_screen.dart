@@ -580,13 +580,16 @@ class _MaliGpuScreenState extends State<MaliGpuScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: <Widget>[
-                  Text(
-                    'LIVE HARDWARE UTILIZATION',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
-                      color: colors.onSurfaceVariant,
+                  Flexible(
+                    child: Text(
+                      'LIVE HARDWARE UTILIZATION',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                   ),
                   Text(
@@ -1046,16 +1049,20 @@ class _MaliGpuScreenState extends State<MaliGpuScreen> {
           // Mali Hardware Power Policy (Always On vs Coarse Demand)
           Row(
             children: <Widget>[
-              Text(
-                'MALI POWER POLICY (CSF DRIVER)',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.6,
-                  color: colors.onSurfaceVariant,
+              Expanded(
+                child: Text(
+                  'MALI POWER POLICY (CSF DRIVER)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Text(
                 powerPolicyCode == 1 ? 'Zero Latency' : 'Dynamic Sleep',
                 style: TextStyle(
@@ -1386,12 +1393,14 @@ class _MaliGpuScreenState extends State<MaliGpuScreen> {
                 color: colors.primary,
               ),
               const SizedBox(width: 8),
-              Text(
-                'MediaTek Immortalis Architecture',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: colors.onSurface,
+              Expanded(
+                child: Text(
+                  'MediaTek Immortalis Architecture',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: colors.onSurface,
+                  ),
                 ),
               ),
             ],
@@ -1442,10 +1451,13 @@ class _MaliGpuScreenState extends State<MaliGpuScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          Text(
-            label,
-            style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
+            ),
           ),
+          const SizedBox(width: 8),
           Flexible(
             child: Text(
               value,

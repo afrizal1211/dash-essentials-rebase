@@ -37,7 +37,43 @@ pub(super) struct Conditional {
     /// `Some(true)` means the screen must be on, `Some(false)` that it must
     /// be off. `None` does not care.
     screen_on: Option<bool>,
+    /// Battery percentage must be at most this value. `None` does not care.
+    battery_max: Option<u8>,
+    /// Battery percentage must be at least this value. `None` does not care.
+    battery_min: Option<u8>,
+    /// Hour of day (0..=23, local time) the condition starts. Paired with
+    /// `time_end`; equal values mean the whole day.
+    time_start: Option<u8>,
+    /// Hour of day (0..=23, local time) the condition ends.
+    time_end: Option<u8>,
     profile: Profile,
+}
+
+/// Parses an optional hour 0..=23. Anything else is refused so a typo cannot
+/// silently turn a time condition into "always".
+fn parse_hour(value: &Value, key: &str) -> Result<Option<u8>, String> {
+    match value.get(key) {
+        Some(Value::Null) | None => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .filter(|hour| *hour <= 23)
+            .map(|hour| Some(hour as u8))
+            .ok_or_else(|| format!("conditional {key} must be an hour 0..23")),
+        _ => Err(format!("conditional {key} must be an hour 0..23")),
+    }
+}
+
+/// Parses an optional battery percentage cap.
+fn parse_percent(value: &Value, key: &str) -> Result<Option<u8>, String> {
+    match value.get(key) {
+        Some(Value::Null) | None => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .filter(|percent| *percent <= 100)
+            .map(|percent| Some(percent as u8))
+            .ok_or_else(|| format!("conditional {key} must be a percentage 0..100")),
+        _ => Err(format!("conditional {key} must be a percentage 0..100")),
+    }
 }
 
 /// The whole stack, persisted as one file next to the per-app profiles.
@@ -68,12 +104,28 @@ impl Conditional {
             Some(Value::Null) | None => None,
             _ => return Err("conditional screen_on must be true, false or null".into()),
         };
+        let battery_max = parse_percent(value, "battery_max")?;
+        let battery_min = parse_percent(value, "battery_min")?;
+        if let (Some(min), Some(max)) = (battery_min, battery_max)
+            && min > max
+        {
+            return Err("conditional battery_min must not exceed battery_max".into());
+        }
+        let time_start = parse_hour(value, "time_start")?;
+        let time_end = parse_hour(value, "time_end")?;
+        if time_start.is_some() != time_end.is_some() {
+            return Err("conditional time_start and time_end must be set together".into());
+        }
         let profile = Profile::parse(&value["profile"])?;
         Ok(Self {
             name: name.to_owned(),
             enabled: value["enabled"].as_bool().unwrap_or(true),
             charging,
             screen_on,
+            battery_max,
+            battery_min,
+            time_start,
+            time_end,
             profile,
         })
     }
@@ -90,26 +142,80 @@ impl Conditional {
             "enabled": self.enabled,
             "charging": self.charging,
             "screen_on": self.screen_on,
+            "battery_max": self.battery_max,
+            "battery_min": self.battery_min,
+            "time_start": self.time_start,
+            "time_end": self.time_end,
             "profile": self.profile.json(),
         })
     }
 
-    fn matches(&self, charging: bool, screen_on: bool) -> bool {
-        self.charging.is_none_or(|wanted| wanted == charging)
-            && self.screen_on.is_none_or(|wanted| wanted == screen_on)
+    /// Whether a clock hour falls in the time window. A window that starts
+    /// after it ends wraps over midnight (`22` to `6` means night). Equal
+    /// bounds mean the whole day. No window means always.
+    fn matches_time(&self, hour: u8) -> bool {
+        match (self.time_start, self.time_end) {
+            (Some(start), Some(end)) if start == end => true,
+            (Some(start), Some(end)) if start < end => hour >= start && hour < end,
+            (Some(start), Some(end)) => hour >= start || hour < end,
+            _ => true,
+        }
+    }
+
+    fn matches(
+        &self,
+        charging: bool,
+        screen_on: bool,
+        battery: Option<u8>,
+        hour: Option<u8>,
+    ) -> bool {
+        if !self.charging.is_none_or(|wanted| wanted == charging)
+            || !self.screen_on.is_none_or(|wanted| wanted == screen_on)
+        {
+            return false;
+        }
+        if self.battery_min.is_some() || self.battery_max.is_some() {
+            let Some(level) = battery else {
+                return false;
+            };
+            if self.battery_min.is_some_and(|min| level < min)
+                || self.battery_max.is_some_and(|max| level > max)
+            {
+                return false;
+            }
+        }
+        if self.time_start.is_some() || self.time_end.is_some() {
+            let Some(hour) = hour else {
+                return false;
+            };
+            if !self.matches_time(hour) {
+                return false;
+            }
+        }
+        true
     }
 
     /// The precedence of the condition this profile answers. Lower is
     /// stronger. Charging comes first because it changes the thermal budget
-    /// of the whole device, then the screen state, and a conditional that
-    /// names no condition is the weakest of all because it is always true.
+    /// of the whole device, then the screen state, then battery-level and
+    /// time windows, and a conditional that names no condition is the weakest
+    /// of all because it is always true.
     fn rank(&self) -> u8 {
-        match (self.charging.is_some(), self.screen_on) {
-            (true, _) => 0,
-            (false, Some(false)) => 1,
-            (false, Some(true)) => 2,
-            (false, None) => 3,
+        if self.charging.is_some() {
+            return 0;
         }
+        match self.screen_on {
+            Some(false) => return 1,
+            Some(true) => return 2,
+            None => {}
+        }
+        if self.battery_min.is_some() || self.battery_max.is_some() {
+            return 3;
+        }
+        if self.time_start.is_some() || self.time_end.is_some() {
+            return 4;
+        }
+        5
     }
 }
 
@@ -162,10 +268,16 @@ impl Stack {
 
     /// The strongest enabled conditional that the device currently matches,
     /// or none, in which case the global profile applies as before.
-    pub(super) fn active(&self, charging: bool, screen_on: bool) -> Option<&Conditional> {
+    pub(super) fn active(
+        &self,
+        charging: bool,
+        screen_on: bool,
+        battery: Option<u8>,
+        hour: Option<u8>,
+    ) -> Option<&Conditional> {
         let mut best: Option<&Conditional> = None;
         for conditional in &self.conditionals {
-            if !conditional.enabled || !conditional.matches(charging, screen_on) {
+            if !conditional.enabled || !conditional.matches(charging, screen_on, battery, hour) {
                 continue;
             }
             if best.is_none_or(|other| conditional.rank() < other.rank()) {
@@ -181,6 +293,8 @@ impl Stack {
             "conditionals": self.conditionals.iter().map(Conditional::json).collect::<Vec<_>>(),
             "charging": crate::usb("online") == "1",
             "screenOn": crate::screen_is_on() == Some(true),
+            "battery": crate::battery("capacity").trim().parse::<u8>().ok(),
+            "hour": crate::local_hour(),
         })
     }
 
@@ -256,7 +370,27 @@ mod tests {
             enabled: true,
             charging,
             screen_on,
+            battery_max: None,
+            battery_min: None,
+            time_start: None,
+            time_end: None,
             profile: Profile::default(),
+        }
+    }
+
+    fn battery_conditional(name: &str, min: Option<u8>, max: Option<u8>) -> Conditional {
+        Conditional {
+            battery_min: min,
+            battery_max: max,
+            ..conditional(name, None, None)
+        }
+    }
+
+    fn timed_conditional(name: &str, start: u8, end: u8) -> Conditional {
+        Conditional {
+            time_start: Some(start),
+            time_end: Some(end),
+            ..conditional(name, None, None)
         }
     }
 
@@ -270,14 +404,20 @@ mod tests {
             ],
         };
         // Charging with the screen on: the charging condition wins.
-        let active = stack.active(true, true).map(|c| c.name.as_str());
+        let active = stack
+            .active(true, true, None, None)
+            .map(|c| c.name.as_str());
         assert_eq!(active, Some("charge-job"));
         // Off the charger with the screen off: the screen-off condition is
         // the strongest one that still matches.
-        let active = stack.active(false, false).map(|c| c.name.as_str());
+        let active = stack
+            .active(false, false, None, None)
+            .map(|c| c.name.as_str());
         assert_eq!(active, Some("screen-off-saver"));
         // On battery with the screen on: only the screen-on job matches.
-        let active = stack.active(false, true).map(|c| c.name.as_str());
+        let active = stack
+            .active(false, true, None, None)
+            .map(|c| c.name.as_str());
         assert_eq!(active, Some("screen-on-job"));
     }
 
@@ -287,16 +427,129 @@ mod tests {
             conditionals: vec![conditional("only", Some(false), None)],
         };
         assert_eq!(
-            stack.active(false, true).map(|c| c.name.as_str()),
+            stack
+                .active(false, true, None, None)
+                .map(|c| c.name.as_str()),
             Some("only")
         );
         stack.conditionals[0].enabled = false;
-        assert_eq!(stack.active(false, true).map(|c| c.name.as_str()), None);
+        assert_eq!(
+            stack
+                .active(false, true, None, None)
+                .map(|c| c.name.as_str()),
+            None
+        );
         // A charging-only conditional never matches while charging.
         let plug = Stack {
             conditionals: vec![conditional("plug", Some(true), None)],
         };
-        assert_eq!(plug.active(false, false).map(|c| c.name.as_str()), None);
+        assert_eq!(
+            plug.active(false, false, None, None)
+                .map(|c| c.name.as_str()),
+            None
+        );
+    }
+
+    #[test]
+    fn battery_and_time_conditions_match_only_inside_their_window() {
+        // A low-battery profile answers at or below its cap, not above it.
+        let stack = Stack {
+            conditionals: vec![battery_conditional("low", None, Some(20))],
+        };
+        assert_eq!(
+            stack
+                .active(false, true, Some(20), None)
+                .map(|c| c.name.as_str()),
+            Some("low")
+        );
+        assert!(stack.active(false, true, Some(21), None).is_none());
+        // An unknown battery level cannot satisfy a battery condition.
+        assert!(stack.active(false, true, None, None).is_none());
+        // A keep-charged profile answers only at or above its floor.
+        let stack = Stack {
+            conditionals: vec![battery_conditional("high", Some(80), None)],
+        };
+        assert_eq!(
+            stack
+                .active(true, true, Some(81), None)
+                .map(|c| c.name.as_str()),
+            Some("high")
+        );
+        assert!(stack.active(true, true, Some(79), None).is_none());
+    }
+
+    #[test]
+    fn a_time_window_wraps_over_midnight_and_an_equal_window_is_always() {
+        // 22 to 6 is the night: 23 and 5 are inside, 12 is outside.
+        let stack = Stack {
+            conditionals: vec![timed_conditional("night", 22, 6)],
+        };
+        assert_eq!(
+            stack
+                .active(false, true, None, Some(23))
+                .map(|c| c.name.as_str()),
+            Some("night")
+        );
+        assert_eq!(
+            stack
+                .active(false, true, None, Some(5))
+                .map(|c| c.name.as_str()),
+            Some("night")
+        );
+        assert!(stack.active(false, true, None, Some(12)).is_none());
+        // Equal bounds are the whole day, and an unknown hour never matches.
+        let stack = Stack {
+            conditionals: vec![timed_conditional("always", 9, 9)],
+        };
+        assert_eq!(
+            stack
+                .active(false, true, None, Some(3))
+                .map(|c| c.name.as_str()),
+            Some("always")
+        );
+        assert!(stack.active(false, true, None, None).is_none());
+    }
+
+    #[test]
+    fn charging_still_outranks_battery_and_time() {
+        let stack = Stack {
+            conditionals: vec![
+                timed_conditional("night", 22, 6),
+                battery_conditional("low", None, Some(10)),
+                conditional("plug", Some(true), None),
+            ],
+        };
+        // Charging at night with a low battery: the charging condition wins.
+        assert_eq!(
+            stack
+                .active(true, true, Some(5), Some(23))
+                .map(|c| c.name.as_str()),
+            Some("plug")
+        );
+        // Off the charger: the battery condition outranks the time window.
+        assert_eq!(
+            stack
+                .active(false, true, Some(5), Some(23))
+                .map(|c| c.name.as_str()),
+            Some("low")
+        );
+    }
+
+    #[test]
+    fn invalid_battery_and_time_fields_are_refused() {
+        let bad = |value: Value| Conditional::parse(&value).is_err();
+        assert!(bad(json!({"name": "x", "battery_max": 101, "profile": {}})));
+        assert!(bad(
+            json!({"name": "x", "battery_min": 80, "battery_max": 20, "profile": {}})
+        ));
+        assert!(bad(
+            json!({"name": "x", "time_start": 24, "time_end": 6, "profile": {}})
+        ));
+        // A time window needs both ends.
+        assert!(bad(json!({"name": "x", "time_start": 22, "profile": {}})));
+        assert!(!bad(
+            json!({"name": "x", "battery_max": 20, "time_start": 22, "time_end": 6, "profile": {}})
+        ));
     }
 
     #[test]
