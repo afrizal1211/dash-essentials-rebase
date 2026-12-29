@@ -58,6 +58,9 @@ pub(super) enum Control {
     FpsGo,
     /// The panel backlight level, 1..=255 through the system setting.
     Brightness,
+    /// Kernel swap aggressiveness, 0..=200. Does not touch the swap device,
+    /// so applying it never discards swapped pages.
+    Swappiness,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +89,8 @@ pub(super) enum Target {
     FpsGo(bool),
     /// The panel backlight level, 1..=255.
     Brightness(u16),
+    /// Kernel swap aggressiveness, 0..=200.
+    Swappiness(u8),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -118,6 +123,8 @@ pub(super) struct Capabilities {
     pub fpsgo: bool,
     /// The system brightness setting exists, so the backlight can be owned.
     pub brightness: bool,
+    /// /proc/sys/vm/swappiness is writable, so swap aggressiveness can be owned.
+    pub swappiness: bool,
 }
 
 impl Capabilities {
@@ -150,6 +157,9 @@ impl Capabilities {
                 (Control::FpsGo, Target::FpsGo(_)) => self.fpsgo,
                 (Control::Brightness, Target::Brightness(value)) => {
                     self.brightness && (1..=255).contains(value)
+                }
+                (Control::Swappiness, Target::Swappiness(value)) => {
+                    self.swappiness && *value <= 200
                 }
                 _ => false,
             };
@@ -197,6 +207,7 @@ impl Profile {
                 "uclamp",
                 "fpsgo",
                 "brightness",
+                "swappiness",
             ],
         )?;
         let mut profile = Self {
@@ -209,6 +220,7 @@ impl Profile {
             ("cores", 255),
             ("refresh", 120),
             ("brightness", 255),
+            ("swappiness", 200),
         ] {
             if value.get(key).is_none_or(Value::is_null) {
                 continue;
@@ -226,6 +238,9 @@ impl Profile {
                 "brightness" if (1..=255).contains(&number) => {
                     (Control::Brightness, Target::Brightness(number as u16))
                 }
+                // 0 is a real setting here: it makes the kernel avoid swap
+                // almost entirely, which is what a memory-heavy game may want.
+                "swappiness" => (Control::Swappiness, Target::Swappiness(number as u8)),
                 _ => return Err(format!("invalid {key}")),
             };
             profile.controls.insert(control, target);
@@ -347,6 +362,9 @@ impl Profile {
                 }
                 (Control::Brightness, Target::Brightness(level)) => {
                     value["brightness"] = json!(level);
+                }
+                (Control::Swappiness, Target::Swappiness(level)) => {
+                    value["swappiness"] = json!(level);
                 }
                 _ => unreachable!("validated control-target pair"),
             }
@@ -494,6 +512,7 @@ pub(super) fn control_bit(control: &Control) -> u32 {
         Control::FpsGo => 1 << 7,
         Control::GpuRange => 1 << 8,
         Control::Brightness => 1 << 9,
+        Control::Swappiness => 1 << 10,
     }
 }
 
@@ -1385,6 +1404,28 @@ mod tests {
         };
         caps.validate(&p).unwrap();
         assert!(Capabilities::default().validate(&p).is_err());
+    }
+    #[test]
+    fn a_swappiness_profile_round_trips_across_the_full_range() {
+        let p = Profile::parse(&json!({"enabled":true,"swappiness":60})).unwrap();
+        assert_eq!(
+            p.controls.get(&Control::Swappiness),
+            Some(&Target::Swappiness(60))
+        );
+        assert_eq!(Profile::parse(&p.json()).unwrap(), p);
+        // Zero is a real setting here, unlike brightness: the kernel then
+        // avoids swap almost entirely.
+        assert!(Profile::parse(&json!({"swappiness":0})).is_ok());
+        assert!(Profile::parse(&json!({"swappiness":200})).is_ok());
+        assert!(Profile::parse(&json!({"swappiness":201})).is_err());
+        let caps = Capabilities {
+            swappiness: true,
+            ..Default::default()
+        };
+        caps.validate(&p).unwrap();
+        assert!(Capabilities::default().validate(&p).is_err());
+        // The ownership mask gives swappiness its own bit.
+        assert_eq!(control_bit(&Control::Swappiness), 1 << 10);
     }
     #[test]
     fn a_gpu_range_round_trips_and_only_accepts_published_clocks() {

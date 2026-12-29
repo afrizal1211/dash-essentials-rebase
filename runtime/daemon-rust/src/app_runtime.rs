@@ -110,6 +110,7 @@ fn key(control: &Control) -> String {
         Control::UClamp => "uclamp".into(),
         Control::FpsGo => "fpsgo".into(),
         Control::Brightness => "brightness".into(),
+        Control::Swappiness => "swappiness".into(),
     }
 }
 fn control(key: &str) -> Option<Control> {
@@ -122,6 +123,7 @@ fn control(key: &str) -> Option<Control> {
         "uclamp" => Some(Control::UClamp),
         "fpsgo" => Some(Control::FpsGo),
         "brightness" => Some(Control::Brightness),
+        "swappiness" => Some(Control::Swappiness),
         _ => [0, 4, 7].into_iter().find_map(|p| {
             if key == format!("range{p}") {
                 Some(Control::CpuRange(p))
@@ -155,6 +157,9 @@ fn copy_preference(c: &Control, from: &PersistedState, to: &mut PersistedState) 
         Control::CpuGovernor(0) => to.cpu0 = from.cpu0.clone(),
         Control::CpuGovernor(4) => to.cpu4 = from.cpu4.clone(),
         Control::CpuGovernor(7) => to.cpu7 = from.cpu7.clone(),
+        // The swappiness setter persists the value it wrote, so the global
+        // preference has to be put back when the profile leaves.
+        Control::Swappiness => to.zram_swappiness = from.zram_swappiness,
         Control::Gpu => {
             to.perf = from.perf;
             to.gpu = from.gpu.clone();
@@ -289,6 +294,7 @@ impl Hardware for Adapter {
                 "level": dash_settings_get("system", "screen_brightness")
                     .and_then(|value| value.parse::<u16>().ok())
             }),
+            Control::Swappiness => json!(crate::zram_get_swappiness()),
             Control::GpuRange => json!({
                 "min": gpu_get_min_freq_mhz(),
                 "max": gpu_get_max_freq_mhz()
@@ -336,6 +342,9 @@ impl Hardware for Adapter {
             (Control::UClamp, Target::UClamp { min, max }) => set_cpu_uclamp(*min, *max),
             (Control::FpsGo, Target::FpsGo(enabled)) => set_fpsgo_enabled(*enabled),
             (Control::Brightness, Target::Brightness(level)) => set_screen_brightness(*level),
+            (Control::Swappiness, Target::Swappiness(level)) => {
+                crate::set_zram_swappiness(*level as i32)
+            }
             (Control::CpuCores, Target::CpuCores(mask)) => {
                 set_cpu_manual(true)?;
                 apply_saved_cpu_mask(*mask as i32)?;
@@ -363,6 +372,9 @@ impl Hardware for Adapter {
                 dash_settings_get("system", "screen_brightness").as_deref()
                     == Some(v.to_string().as_str()),
             ),
+            (Control::Swappiness, Target::Swappiness(v)) => {
+                Some(crate::zram_get_swappiness() == *v as i32)
+            }
             _ => None,
         }
     }
@@ -467,6 +479,13 @@ impl Hardware for Adapter {
                         && (1..=255).contains(&level)
                     {
                         set_screen_brightness(level as u16)?;
+                    }
+                }
+                Control::Swappiness => {
+                    if let Some(level) = saved.live.as_i64()
+                        && (0..=200).contains(&level)
+                    {
+                        crate::set_zram_swappiness(level as i32)?;
                     }
                 }
             }
@@ -796,6 +815,8 @@ fn capabilities() -> Result<Capabilities, String> {
     // The setting is what the backlight adapter writes, so its presence is
     // the capability, exactly like the FPSGO node above.
     caps.brightness = dash_settings_get("system", "screen_brightness").is_some();
+    // The kernel's own swappiness knob: its presence is the capability.
+    caps.swappiness = std::path::Path::new("/proc/sys/vm/swappiness").exists();
     Ok(caps)
 }
 fn capabilities_json() -> Result<Value, String> {
@@ -806,7 +827,8 @@ fn capabilities_json() -> Result<Value, String> {
     }
     Ok(
         json!({"touch":caps.touch,"gpu":caps.gpu,"gpuFrequencies":caps.gpu_frequencies,"refresh":caps.refresh,"cpu":cpu,"cores":caps.manual_cores,
-            "uclamp":caps.uclamp,"fpsgo":caps.fpsgo,"brightness":caps.brightness}),
+            "uclamp":caps.uclamp,"fpsgo":caps.fpsgo,"brightness":caps.brightness,
+            "swappiness":caps.swappiness}),
     )
 }
 /// The package currently in the foreground, resolved the same way the per-app
@@ -1042,6 +1064,11 @@ pub(super) fn owns_cpu_range() -> bool {
 /// Whether a per-app profile is holding the CPU core mask.
 pub(super) fn owns_cpu_cores() -> bool {
     PER_APP_OWNED.load(Ordering::Acquire) & (1 << 3) != 0
+}
+
+/// Whether a per-app profile is holding the kernel swappiness.
+pub(super) fn owns_swappiness() -> bool {
+    PER_APP_OWNED.load(Ordering::Acquire) & (1 << 10) != 0
 }
 
 /// Publish what the per-app profile is holding.
