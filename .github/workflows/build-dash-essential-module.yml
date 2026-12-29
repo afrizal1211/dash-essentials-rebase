@@ -224,6 +224,10 @@ jobs:
           tools/check-platform-dex.sh "$apk"
 
       - name: Upload module
+        # Artifact storage is a convenience, not the delivery path: it can be
+        # full or exhausted, and that must never stop a tagged build from
+        # publishing its release below.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: dash-essential-kernelsu-magisk
