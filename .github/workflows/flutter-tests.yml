@@ -9,6 +9,11 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # Must match the pinned runtime in tools/fetch-flutter-engine-prebuilt.sh
+      # and the build workflow. Testing on whatever "stable" resolves to today
+      # would let the suite pass on a Flutter the shipped build never uses.
+      DASH_FLUTTER_VERSION: "3.44.8"
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -16,6 +21,7 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: ${{ env.DASH_FLUTTER_VERSION }}
           channel: stable
           cache: true
 

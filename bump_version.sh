@@ -60,7 +60,6 @@ sed -i "s/const String dashReleaseCodename = '.*'\(;*\)/const String dashRelease
 cargo update -p dash-essential-daemon -p dash-essential-host --offline
 
 # Update CHANGELOG
-DATE=$(date +%Y-%m-%d)
 sed -i "1,/^## /s/^## /## ${NEW_VERSION}\n\n### Changed\n- Auto version bump with codename **${CODENAME}**.\n\n## /" CHANGELOG.md
 
 # Build to verify

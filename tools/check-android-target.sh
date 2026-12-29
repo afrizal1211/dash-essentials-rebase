@@ -23,7 +23,7 @@ command -v rustup >/dev/null 2>&1 || {
     exit 1
 }
 
-if ! rustup target list --installed | grep -Fxq "$DASH_TARGET"; then
+if ! grep -Fxq "$DASH_TARGET" <<< "$(rustup target list --installed)"; then
     echo "Adding the $DASH_TARGET target"
     rustup target add "$DASH_TARGET"
 fi

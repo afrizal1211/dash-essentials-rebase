@@ -34,7 +34,7 @@ chmod 0755 "$OUT/lib/arm64-v8a/wrap.sh"
     --ks-pass "pass:${DASH_KEYSTORE_PASS:-android}" "$OUT/Dash-Zero-DEX-Tile-Lab.apk"
 "$TOOLS/apksigner" verify "$OUT/Dash-Zero-DEX-Tile-Lab.apk"
 "$TOOLS/zipalign" -c -P 16 4 "$OUT/Dash-Zero-DEX-Tile-Lab.apk"
-if unzip -Z1 "$OUT/Dash-Zero-DEX-Tile-Lab.apk" | grep -Eq '\.(dex|jar|odex|vdex)$'; then
+if grep -Eq '\.(dex|jar|odex|vdex)$' <<< "$(unzip -Z1 "$OUT/Dash-Zero-DEX-Tile-Lab.apk")"; then
     echo 'Managed code detected: experiment rejected' >&2; exit 1
 fi
 BADGING="$("$TOOLS/aapt2" dump badging "$OUT/Dash-Zero-DEX-Tile-Lab.apk")"
