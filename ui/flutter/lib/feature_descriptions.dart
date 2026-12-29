@@ -7,7 +7,8 @@ class FeatureDescription {
   final String long;
 }
 
-const Map<String, FeatureDescription> kFeatureDescriptions = <String, FeatureDescription>{
+const Map<String, FeatureDescription>
+kFeatureDescriptions = <String, FeatureDescription>{
   'mtk.frequency': FeatureDescription(
     'Fixed GPU frequency',
     'Locks the GPU to one frequency from its own OPP table until you release it.',
@@ -83,6 +84,11 @@ const Map<String, FeatureDescription> kFeatureDescriptions = <String, FeatureDes
     'Scheduler uclamp minimums for CPU capacity while this app runs.',
     'uclamp raises the scheduler\'s perceived capacity of the app\'s tasks so they land on faster cores sooner. A softer alternative to pinning frequencies. Restored on app exit.',
   ),
+  'perapp.swappiness': FeatureDescription(
+    'Swap aggressiveness',
+    'How eagerly the kernel moves pages to compressed swap.',
+    'Sets vm.swappiness (0-200) while the app is in front. A lower value keeps more anonymous memory in RAM, which suits a memory-heavy game; a higher value frees RAM sooner. The swap device is not touched, so nothing is discarded, and the previous value returns when you leave.',
+  ),
   'perapp.brightness': FeatureDescription(
     'Panel brightness',
     'The backlight level this app runs at.',
@@ -130,15 +136,24 @@ void showFeatureDescriptionSheet(BuildContext context, String id) {
               children: <Widget>[
                 Text(
                   entry.title,
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Text(
                   entry.short,
-                  style: TextStyle(fontSize: 13.5, color: colors.onSurfaceVariant),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(height: 14),
-                Text(entry.long, style: const TextStyle(fontSize: 14, height: 1.45)),
+                Text(
+                  entry.long,
+                  style: const TextStyle(fontSize: 14, height: 1.45),
+                ),
               ],
             ),
           ),
@@ -153,7 +168,11 @@ void showFeatureDescriptionSheet(BuildContext context, String id) {
 /// registry gap.
 Widget featureCardHeader(BuildContext context, String id, {String? title}) {
   final FeatureDescription? entry = kFeatureDescriptions[id];
-  if (entry == null) return Text(title ?? id, style: const TextStyle(fontWeight: FontWeight.w800));
+  if (entry == null)
+    return Text(
+      title ?? id,
+      style: const TextStyle(fontWeight: FontWeight.w800),
+    );
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: <Widget>[
@@ -177,7 +196,10 @@ Widget featureCardHeader(BuildContext context, String id, {String? title}) {
       const SizedBox(height: 4),
       Text(
         entry.short,
-        style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        style: TextStyle(
+          fontSize: 11.5,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
       ),
     ],
   );

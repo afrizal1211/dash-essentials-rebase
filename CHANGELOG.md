@@ -21,6 +21,9 @@ The port's own changes are at the top.
   the newest five; the schedule is edited next to the dexopt schedule.
 - Per-app profiles can set the panel brightness (1-255) while an app is in
   front, restored when it leaves.
+- Per-app profiles can also set the kernel swappiness (0-200). It only writes
+  vm.swappiness, so the swap device keeps its contents, and the global guard
+  leaves the value alone while a profile owns it.
 
 ### Fixed
 - Rows with a long label next to a value no longer overflow at large text

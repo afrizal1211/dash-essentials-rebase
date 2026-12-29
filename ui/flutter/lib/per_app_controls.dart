@@ -319,11 +319,7 @@ class _PerAppControlsScreenState extends State<PerAppControlsScreen> {
         switchInCurve: Curves.linear,
         switchOutCurve: Curves.linear,
         layoutBuilder: (Widget? currentChild, List<Widget> previousChildren) =>
-            dashDetailLayout(
-              currentChild,
-              previousChildren,
-              forward: _forward,
-            ),
+            dashDetailLayout(currentChild, previousChildren, forward: _forward),
         transitionBuilder: (Widget child, Animation<double> animation) {
           return DashDetailTransition(
             animation: animation,
@@ -1185,7 +1181,10 @@ class _PerAppEditorState extends State<_PerAppEditor> {
                       onChanged: widget.busy || _saving
                           ? null
                           : (double value) => _uclampSet(
-                              value.round().clamp(0, (_uclamp()['max'] as num? ?? 1024).toInt()),
+                              value.round().clamp(
+                                0,
+                                (_uclamp()['max'] as num? ?? 1024).toInt(),
+                              ),
                               (_uclamp()['max'] as num? ?? 1024).toInt(),
                             ),
                     ),
@@ -1202,7 +1201,10 @@ class _PerAppEditorState extends State<_PerAppEditor> {
                           ? null
                           : (double value) => _uclampSet(
                               (_uclamp()['min'] as num? ?? 0).toInt(),
-                              value.round().clamp((_uclamp()['min'] as num? ?? 0).toInt(), 1024),
+                              value.round().clamp(
+                                (_uclamp()['min'] as num? ?? 0).toInt(),
+                                1024,
+                              ),
                             ),
                     ),
                     const SizedBox(height: 8),
@@ -1284,7 +1286,10 @@ class _PerAppEditorState extends State<_PerAppEditor> {
                       min: 1,
                       max: 255,
                       divisions: 254,
-                      value: (_draft['brightness'] as num).toDouble().clamp(1, 255),
+                      value: (_draft['brightness'] as num).toDouble().clamp(
+                        1,
+                        255,
+                      ),
                       onChanged: widget.busy || _saving
                           ? null
                           : (double value) => _set('brightness', value.round()),
@@ -1292,6 +1297,53 @@ class _PerAppEditorState extends State<_PerAppEditor> {
                     const SizedBox(height: 8),
                     const Text(
                       'The stock brightness slider writes the same setting. Level 0 is refused: the panel would go dark.',
+                      style: TextStyle(fontSize: 11, height: 1.4),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        if (widget.capabilities['swappiness'] == true)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: SurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const _PerAppSectionTitle(
+                    title: 'Swap aggressiveness',
+                    icon: Icons.swap_horiz_rounded,
+                    accent: Color(0xFF81C784),
+                    featureId: 'perapp.swappiness',
+                  ),
+                  const SizedBox(height: 14),
+                  _choice(
+                    'Swappiness',
+                    _draft['swappiness'] == null ? null : 'manual',
+                    const <String, String>{'manual': 'Set the kernel value'},
+                    (String? v) => _set('swappiness', v == null ? null : 100),
+                  ),
+                  if (_draft['swappiness'] != null) ...<Widget>[
+                    Text(
+                      'Swappiness ${_draft['swappiness']} of 200',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    Slider(
+                      min: 0,
+                      max: 200,
+                      divisions: 200,
+                      value: (_draft['swappiness'] as num).toDouble().clamp(
+                        0,
+                        200,
+                      ),
+                      onChanged: widget.busy || _saving
+                          ? null
+                          : (double value) => _set('swappiness', value.round()),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Only vm.swappiness changes: the swap device keeps its contents. The previous value returns when you leave the app.',
                       style: TextStyle(fontSize: 11, height: 1.4),
                     ),
                   ],
@@ -1351,8 +1403,8 @@ class _PerAppEditorState extends State<_PerAppEditor> {
         (String? v) => _set('gpu', v == null ? null : int.parse(v)),
       );
     }
-    final Map<String, dynamic>? range =
-        (_draft['gpuRange'] as Map?)?.cast<String, dynamic>();
+    final Map<String, dynamic>? range = (_draft['gpuRange'] as Map?)
+        ?.cast<String, dynamic>();
     final bool locked = range != null && range['min'] == range['max'];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1365,20 +1417,18 @@ class _PerAppEditorState extends State<_PerAppEditor> {
             'lock': 'Exact lock',
           },
           (String? v) {
-            final int ceiling =
-                range != null ? (range['max'] as num).toInt() : frequencies.last;
+            final int ceiling = range != null
+                ? (range['max'] as num).toInt()
+                : frequencies.last;
             _set('gpu', null);
             if (v == null) {
               _set('gpuRange', null);
               return;
             }
-            _set(
-              'gpuRange',
-              <String, int>{
-                'min': v == 'lock' ? ceiling : frequencies.first,
-                'max': ceiling,
-              },
-            );
+            _set('gpuRange', <String, int>{
+              'min': v == 'lock' ? ceiling : frequencies.first,
+              'max': ceiling,
+            });
           },
         ),
         if (range != null) ...<Widget>[
@@ -1386,9 +1436,7 @@ class _PerAppEditorState extends State<_PerAppEditor> {
             _choice(
               'Lock target',
               range['min'],
-              <String, String>{
-                for (final int v in frequencies) '$v': '$v MHz',
-              },
+              <String, String>{for (final int v in frequencies) '$v': '$v MHz'},
               (String? v) {
                 if (v != null) {
                   _set('gpuRange', <String, int>{
@@ -1449,7 +1497,8 @@ class _PerAppEditorState extends State<_PerAppEditor> {
             'GPU profile',
             _draft['gpu'],
             <String, String>{
-              for (final int v in _numbers('gpu')) '$v': _dashPerformanceLabel(v),
+              for (final int v in _numbers('gpu'))
+                '$v': _dashPerformanceLabel(v),
             },
             (String? v) => _set('gpu', v == null ? null : int.parse(v)),
           ),
@@ -1460,6 +1509,7 @@ class _PerAppEditorState extends State<_PerAppEditor> {
       ],
     );
   }
+
   Widget _cluster(int policy, ColorScheme colors) {
     final Map<dynamic, dynamic> caps =
         (widget.capabilities['cpu'] as Map?)?['$policy'] as Map? ??
@@ -1469,8 +1519,7 @@ class _PerAppEditorState extends State<_PerAppEditor> {
         .toList();
     if (frequencies.isEmpty) return const SizedBox.shrink();
     final List<dynamic>? range = _cpu(policy)['range'] as List?;
-    final bool locked =
-        range != null && (range[0] as num) == (range[1] as num);
+    final bool locked = range != null && (range[0] as num) == (range[1] as num);
     final String name = policy == 0
         ? 'Efficiency cluster'
         : policy == 4
@@ -1500,8 +1549,9 @@ class _PerAppEditorState extends State<_PerAppEditor> {
                   _cpuSet(policy, 'range', null);
                   return;
                 }
-                final int ceiling =
-                    range != null ? (range[1] as num).toInt() : frequencies.last;
+                final int ceiling = range != null
+                    ? (range[1] as num).toInt()
+                    : frequencies.last;
                 _cpuSet(
                   policy,
                   'range',
@@ -1555,9 +1605,9 @@ class _PerAppEditorState extends State<_PerAppEditor> {
                   (String? v) {
                     if (v != null)
                       _cpuSet(policy, 'range', <int>[
-                      (range[0] as num).toInt(),
-                      int.parse(v),
-                    ]);
+                        (range[0] as num).toInt(),
+                        int.parse(v),
+                      ]);
                   },
                   followGlobal: false,
                 ),
@@ -1606,8 +1656,9 @@ class _PerAppSectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String? id = featureId;
-    final FeatureDescription? entry =
-        id == null ? null : kFeatureDescriptions[id];
+    final FeatureDescription? entry = id == null
+        ? null
+        : kFeatureDescriptions[id];
     final Row row = Row(
       children: <Widget>[
         Container(

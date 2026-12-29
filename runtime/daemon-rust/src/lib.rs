@@ -5556,7 +5556,13 @@ fn restore_persisted_state() {
         let _ = set_io_scheduler(&state.io);
     }
 
-    if state.zram_swappiness >= 0 && zram_get_swappiness() != state.zram_swappiness {
+    // A per-app profile owns swappiness while it is in effect: the global
+    // restore must not write over it, or the profile is applied and then
+    // immediately taken back by the device profile.
+    if state.zram_swappiness >= 0
+        && !app_runtime::owns_swappiness()
+        && zram_get_swappiness() != state.zram_swappiness
+    {
         let _ = set_zram_swappiness(state.zram_swappiness);
     }
 
@@ -5835,7 +5841,10 @@ fn reassert_persisted_governors() {
         let _ = set_zram_algorithm(desired_zram_alg);
     }
 
-    if state.zram_swappiness >= 0 && zram_get_swappiness() != state.zram_swappiness {
+    if state.zram_swappiness >= 0
+        && !app_runtime::owns_swappiness()
+        && zram_get_swappiness() != state.zram_swappiness
+    {
         let _ = set_zram_swappiness(state.zram_swappiness);
     }
 
@@ -9105,8 +9114,12 @@ fn diagnostics_selftest_json() -> serde_json::Value {
             "per-app",
             "ok",
             format!(
-                "uclamp={} fpsgo={} refresh={} brightness={}",
-                caps["uclamp"], caps["fpsgo"], caps["refresh"], caps["brightness"]
+                "uclamp={} fpsgo={} refresh={} brightness={} swappiness={}",
+                caps["uclamp"],
+                caps["fpsgo"],
+                caps["refresh"],
+                caps["brightness"],
+                caps["swappiness"]
             ),
         ),
         Err(error) => selftest_entry("per-app", "drift", error),
