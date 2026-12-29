@@ -1406,6 +1406,172 @@ mod tests {
         assert!(Capabilities::default().validate(&p).is_err());
     }
     #[test]
+    fn switching_apps_restores_the_first_app_before_applying_the_second() {
+        // A user switching from a game to a chat app: the game's overrides
+        // must be gone and the chat app's must be in place with its own
+        // originals, never the game's.
+        #[derive(Default)]
+        struct Map(BTreeMap<Control, Target>);
+        impl Hardware for Map {
+            type Saved = Target;
+            fn capture(&mut self, c: &Control) -> Result<Target, String> {
+                Ok(self.0.get(c).cloned().ok_or("missing original")?)
+            }
+            fn apply(&mut self, c: &Control, t: &Target) -> Result<(), String> {
+                self.0.insert(c.clone(), t.clone());
+                Ok(())
+            }
+            fn restore(&mut self, c: &Control, s: &Target) -> Result<(), String> {
+                self.0.insert(c.clone(), s.clone());
+                Ok(())
+            }
+        }
+        let mut h = Map(BTreeMap::from([
+            (Control::Touch, Target::Touch(0)),
+            (Control::Brightness, Target::Brightness(200)),
+            (Control::Swappiness, Target::Swappiness(100)),
+        ]));
+        let game = App::new(0, "com.example.game").unwrap();
+        let chat = App::new(0, "com.example.chat").unwrap();
+        let game_profile = Profile::parse(&json!({
+            "enabled": true,
+            "touch": 2,
+            "brightness": 40,
+            "swappiness": 20
+        }))
+        .unwrap();
+        let chat_profile = Profile::parse(&json!({"enabled": true, "touch": 1})).unwrap();
+        let mut owner = Ownership::default();
+        owner
+            .transition(&mut h, Some(&game), Some(&game_profile), true, true)
+            .unwrap();
+        assert_eq!(h.0[&Control::Touch], Target::Touch(2));
+        assert_eq!(h.0[&Control::Brightness], Target::Brightness(40));
+        assert_eq!(h.0[&Control::Swappiness], Target::Swappiness(20));
+        owner
+            .transition(&mut h, Some(&chat), Some(&chat_profile), true, true)
+            .unwrap();
+        // The game's extra controls were restored, and only the chat app's
+        // touch override is held.
+        assert_eq!(h.0[&Control::Touch], Target::Touch(1));
+        assert_eq!(h.0[&Control::Brightness], Target::Brightness(200));
+        assert_eq!(h.0[&Control::Swappiness], Target::Swappiness(100));
+        assert_eq!(owner.applied_mask(), control_bit(&Control::Touch));
+        assert_eq!(owner.status, Status::Active(chat.clone()));
+        // Leaving the chat app restores the touch rate too.
+        owner.transition(&mut h, None, None, true, true).unwrap();
+        assert_eq!(h.0[&Control::Touch], Target::Touch(0));
+        assert_eq!(owner.status, Status::Global);
+    }
+    #[test]
+    fn brightness_and_swappiness_are_applied_owned_and_restored_like_any_control() {
+        // A hardware map holding every control the profile asks for, with a
+        // distinct original per control so a leaked override is visible.
+        #[derive(Default)]
+        struct Map(BTreeMap<Control, Target>);
+        impl Hardware for Map {
+            type Saved = Target;
+            fn capture(&mut self, c: &Control) -> Result<Target, String> {
+                Ok(self.0.get(c).cloned().ok_or("missing original")?)
+            }
+            fn apply(&mut self, c: &Control, t: &Target) -> Result<(), String> {
+                self.0.insert(c.clone(), t.clone());
+                Ok(())
+            }
+            fn restore(&mut self, c: &Control, s: &Target) -> Result<(), String> {
+                self.0.insert(c.clone(), s.clone());
+                Ok(())
+            }
+        }
+        let mut h = Map(BTreeMap::from([
+            (Control::Brightness, Target::Brightness(200)),
+            (Control::Swappiness, Target::Swappiness(100)),
+        ]));
+        let profile = Profile::parse(&json!({
+            "enabled": true,
+            "brightness": 40,
+            "swappiness": 20
+        }))
+        .unwrap();
+        let mut owner = Ownership::default();
+        owner
+            .transition(&mut h, Some(&app()), Some(&profile), true, true)
+            .unwrap();
+        // Both controls are applied and reported in the ownership mask.
+        assert_eq!(h.0[&Control::Brightness], Target::Brightness(40));
+        assert_eq!(h.0[&Control::Swappiness], Target::Swappiness(20));
+        assert_ne!(owner.applied_mask() & control_bit(&Control::Brightness), 0);
+        assert_ne!(owner.applied_mask() & control_bit(&Control::Swappiness), 0);
+        // Leaving restores the originals and clears the mask.
+        owner.transition(&mut h, None, None, true, true).unwrap();
+        assert_eq!(h.0[&Control::Brightness], Target::Brightness(200));
+        assert_eq!(h.0[&Control::Swappiness], Target::Swappiness(100));
+        assert_eq!(owner.applied_mask(), 0);
+    }
+    #[test]
+    fn a_drifted_brightness_or_swappiness_is_written_again() {
+        #[derive(Default)]
+        struct Drifting {
+            values: BTreeMap<Control, Target>,
+            originals: BTreeMap<Control, Target>,
+        }
+        impl Hardware for Drifting {
+            type Saved = Target;
+            fn capture(&mut self, c: &Control) -> Result<Target, String> {
+                self.originals
+                    .get(c)
+                    .or_else(|| self.values.get(c))
+                    .cloned()
+                    .ok_or_else(|| "missing original".to_string())
+            }
+            fn apply(&mut self, c: &Control, t: &Target) -> Result<(), String> {
+                self.values.insert(c.clone(), t.clone());
+                Ok(())
+            }
+            fn restore(&mut self, c: &Control, s: &Target) -> Result<(), String> {
+                self.values.insert(c.clone(), s.clone());
+                Ok(())
+            }
+            fn is_live(&mut self, c: &Control, t: &Target) -> Option<bool> {
+                Some(self.values.get(c) == Some(t))
+            }
+        }
+        let mut h = Drifting {
+            values: BTreeMap::from([
+                (Control::Brightness, Target::Brightness(200)),
+                (Control::Swappiness, Target::Swappiness(100)),
+            ]),
+            originals: BTreeMap::from([
+                (Control::Brightness, Target::Brightness(200)),
+                (Control::Swappiness, Target::Swappiness(100)),
+            ]),
+        };
+        let profile = Profile::parse(&json!({
+            "enabled": true,
+            "brightness": 40,
+            "swappiness": 20
+        }))
+        .unwrap();
+        let mut owner = Ownership::default();
+        owner
+            .transition(&mut h, Some(&app()), Some(&profile), true, true)
+            .unwrap();
+        // The platform takes both settings back.
+        h.values
+            .insert(Control::Brightness, Target::Brightness(200));
+        h.values
+            .insert(Control::Swappiness, Target::Swappiness(100));
+        owner
+            .transition(&mut h, Some(&app()), Some(&profile), true, true)
+            .unwrap();
+        assert_eq!(h.values[&Control::Brightness], Target::Brightness(40));
+        assert_eq!(h.values[&Control::Swappiness], Target::Swappiness(20));
+        // Leaving still restores the originals, not the drifted values.
+        owner.transition(&mut h, None, None, true, true).unwrap();
+        assert_eq!(h.values[&Control::Brightness], Target::Brightness(200));
+        assert_eq!(h.values[&Control::Swappiness], Target::Swappiness(100));
+    }
+    #[test]
     fn a_swappiness_profile_round_trips_across_the_full_range() {
         let p = Profile::parse(&json!({"enabled":true,"swappiness":60})).unwrap();
         assert_eq!(

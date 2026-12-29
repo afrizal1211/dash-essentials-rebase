@@ -17,6 +17,8 @@ Future<void> show(
   double scale = 1,
   bool reject = false,
   int extraApps = 0,
+  bool brightness = false,
+  bool swappiness = false,
 }) async {
   tester.view.physicalSize = Size(width, 1000);
   tester.view.devicePixelRatio = 1;
@@ -47,6 +49,8 @@ Future<void> show(
                   },
                 },
                 'cores': true,
+                'brightness': brightness,
+                'swappiness': swappiness,
               };
             if (cmd == 'GET app.list')
               return <dynamic>[
@@ -287,6 +291,62 @@ void main() {
     await tester.tap(find.text('com.example.game'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('brightness and swappiness controls follow capabilities', (
+    WidgetTester tester,
+  ) async {
+    // Without the capability the cards are absent, so an unsupported device
+    // never shows a control the daemon would refuse.
+    await show(tester, <String>[]);
+    await tester.ensureVisible(find.text('com.example.game'));
+    await tester.tap(find.text('com.example.game'));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.text('Follow global').last,
+      find.byType(Scrollable).first,
+      const Offset(0, -400),
+      maxIteration: 40,
+    );
+    expect(find.text('Panel brightness'), findsNothing);
+    expect(find.text('Swap aggressiveness'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+
+    final List<String> commands = <String>[];
+    await show(tester, commands, brightness: true, swappiness: true);
+    await tester.ensureVisible(find.text('com.example.game'));
+    await tester.tap(find.text('com.example.game'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Panel brightness'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Panel brightness'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Swap aggressiveness'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Swap aggressiveness'), findsOneWidget);
+    // Selecting a level saves the full profile with both new keys.
+    await tester.tap(find.text('Follow global').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Set the kernel value'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Set the kernel value'));
+    await tester.pumpAndSettle();
+    final String command = commands.lastWhere(
+      (String c) => c.startsWith('SET app.profile '),
+    );
+    final Map<String, dynamic> saved =
+        jsonDecode(command.substring('SET app.profile '.length))
+            as Map<String, dynamic>;
+    expect((saved['profile'] as Map<String, dynamic>)['swappiness'], 100);
     await tester.pumpWidget(const SizedBox());
   });
 }

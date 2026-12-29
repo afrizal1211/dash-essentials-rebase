@@ -1071,6 +1071,11 @@ pub(super) fn owns_swappiness() -> bool {
     PER_APP_OWNED.load(Ordering::Acquire) & (1 << 10) != 0
 }
 
+/// Whether a per-app profile is holding the panel backlight.
+pub(super) fn owns_brightness() -> bool {
+    PER_APP_OWNED.load(Ordering::Acquire) & (1 << 9) != 0
+}
+
 /// Publish what the per-app profile is holding.
 fn publish_owned(mask: u32) {
     PER_APP_OWNED.store(mask, Ordering::Release);
@@ -1458,6 +1463,12 @@ fn game_space_restore(command: &str) -> Result<(), String> {
         return game_space_shell("/system/bin/svc", &["bluetooth", mode]);
     }
     if let Some(raw) = command.strip_prefix("SET display.brightness ") {
+        // The session's own original is the only value it may give back: a
+        // per-app profile taken since then owns the panel now, and writing
+        // the old level would take the backlight from the app in front.
+        if owns_brightness() {
+            return Ok(());
+        }
         return crate::dash_settings_put("screen_brightness", raw);
     }
     if let Some(raw) = command.strip_prefix("SET audio.volume ") {
@@ -1871,11 +1882,16 @@ pub(super) fn check_global_command(cmd: &str) -> Result<(), String> {
         .map_err(|_| "per-app ownership lock poisoned")?;
     let owned = if cmd.starts_with("SET touch ") {
         entries.contains_key("touch")
+    } else if cmd.starts_with("SET zram.swappiness ") {
+        entries.contains_key("swappiness")
+    } else if cmd.starts_with("SET display.brightness ") {
+        // The per-app profile owns the backlight through the same setting.
+        entries.contains_key("brightness")
     } else if cmd.starts_with("SET perf ")
         || cmd.starts_with("SET gpu.")
         || cmd.starts_with("ACTION gpu.")
     {
-        entries.contains_key("gpu")
+        entries.contains_key("gpu") || entries.contains_key("gpuRange")
     } else if cmd.starts_with("SET cpu.manual ") || cmd.starts_with("SET cpu.core ") {
         entries.contains_key("cores")
     } else if cmd.starts_with("SET cpu.") || cmd.starts_with("ACTION cpu.") {
@@ -2245,6 +2261,85 @@ mod tests {
     }
     use super::app_controls::control_bit;
     use super::*;
+    #[test]
+    fn a_global_write_is_refused_only_for_controls_a_profile_owns() {
+        // The ownership journal is what the gate reads. A control that is
+        // journalled blocks the matching global command, and nothing else.
+        let previous = {
+            let mut entries = originals()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let previous = entries.clone();
+            entries.insert(
+                "swappiness".into(),
+                Saved {
+                    state: PersistedState::default(),
+                    live: Value::Null,
+                },
+            );
+            previous
+        };
+        let blocked = check_global_command("SET zram.swappiness 60");
+        let allowed = check_global_command("SET touch 2");
+        *originals()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = previous;
+        assert!(blocked.is_err(), "an owned swappiness must be refused");
+        assert!(allowed.is_ok(), "a control no profile owns stays global");
+    }
+    #[test]
+    fn an_owned_backlight_refuses_the_global_brightness_write() {
+        // A per-app profile writes the same screen_brightness setting, so a
+        // global brightness command while it is in effect would take the
+        // backlight back from the app that is in front.
+        let previous = {
+            let mut entries = originals()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let previous = entries.clone();
+            entries.insert(
+                "brightness".into(),
+                Saved {
+                    state: PersistedState::default(),
+                    live: Value::Null,
+                },
+            );
+            previous
+        };
+        let blocked = check_global_command("SET display.brightness 120");
+        let allowed = check_global_command("SET perf 2");
+        *originals()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = previous;
+        assert!(blocked.is_err(), "an owned backlight must be refused");
+        assert!(allowed.is_ok(), "a control no profile owns stays global");
+    }
+    #[test]
+    fn an_owned_gpu_range_refuses_the_global_gpu_write() {
+        // A range profile owns the GPU bounds just like a level profile, so
+        // global GPU commands must be refused while it is in effect.
+        let previous = {
+            let mut entries = originals()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let previous = entries.clone();
+            entries.insert(
+                "gpuRange".into(),
+                Saved {
+                    state: PersistedState::default(),
+                    live: Value::Null,
+                },
+            );
+            previous
+        };
+        let blocked = check_global_command("SET perf 2");
+        let allowed = check_global_command("SET touch 2");
+        *originals()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = previous;
+        assert!(blocked.is_err(), "an owned GPU range must be refused");
+        assert!(allowed.is_ok(), "a control no profile owns stays global");
+    }
     #[test]
     fn internal_modes_are_detected_not_assumed() {
         assert_eq!(
