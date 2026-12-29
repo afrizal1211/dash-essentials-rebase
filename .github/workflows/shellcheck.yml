@@ -1,0 +1,39 @@
+name: Shell lint
+
+# Lint the build, release, and contract scripts with ShellCheck. The scripts
+# under tools/ and build-and-install.sh are the release path, so a quoting or
+# pipefail mistake there reaches a published ZIP instead of failing early.
+#
+# Severity is warning: errors and warnings fail the job, notes do not. The
+# remaining notes are deliberate (single-quoted literals checked with grep,
+# an intentionally complex checksum pipeline, and a trap-only cleanup
+# function).
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Lint tracked shell scripts
+        run: |
+          set -euo pipefail
+          mapfile -t scripts < <(git ls-files '*.sh')
+          echo "Linting ${#scripts[@]} shell scripts"
+          shellcheck --severity=warning -x "${scripts[@]}"

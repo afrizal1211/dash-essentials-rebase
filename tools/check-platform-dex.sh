@@ -14,9 +14,9 @@ test -n "$CLASSES"
 if printf '%s\n' "$CLASSES" | grep -Ev '^Lio/github/neeschal/dashessential/(DashActivity|BypassTileService|FpsOverlayService|FpsRecordTileService|DashStatusNotificationService)(;|\$)'; then
     echo 'Unexpected managed class in APK' >&2; exit 1
 fi
-printf '%s\n' "$CLASSES" | grep -qx 'Lio/github/neeschal/dashessential/DashActivity;'
-printf '%s\n' "$CLASSES" | grep -qx 'Lio/github/neeschal/dashessential/BypassTileService;'
-printf '%s\n' "$CLASSES" | grep -qx 'Lio/github/neeschal/dashessential/FpsOverlayService;'
-printf '%s\n' "$CLASSES" | grep -qx 'Lio/github/neeschal/dashessential/FpsRecordTileService;'
-printf '%s\n' "$CLASSES" | grep -qx 'Lio/github/neeschal/dashessential/DashStatusNotificationService;'
+grep -qx 'Lio/github/neeschal/dashessential/DashActivity;' <<< "$CLASSES"
+grep -qx 'Lio/github/neeschal/dashessential/BypassTileService;' <<< "$CLASSES"
+grep -qx 'Lio/github/neeschal/dashessential/FpsOverlayService;' <<< "$CLASSES"
+grep -qx 'Lio/github/neeschal/dashessential/FpsRecordTileService;' <<< "$CLASSES"
+grep -qx 'Lio/github/neeschal/dashessential/DashStatusNotificationService;' <<< "$CLASSES"
 echo 'PLATFORM_BRIDGE_DEX=PASS (framework adapters only)'

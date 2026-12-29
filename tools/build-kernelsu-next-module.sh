@@ -196,10 +196,10 @@ fi
 "$DASH_ZIPALIGN" -c -P 16 -v 4 "$DASH_STAGE/app/DashEssential.apk" >/dev/null
 ANDROID_SDK_ROOT="$DASH_SDK_ROOT" bash "$DASH_PROJECT_ROOT/tools/check-platform-dex.sh" "$DASH_STAGE/app/DashEssential.apk"
 
-file "$DASH_STAGE/bin/dash_daemon" | grep -q 'ARM aarch64'
-file "$DASH_STAGE/bin/dash_ctl" | grep -q 'ARM aarch64'
-readelf -lW "$DASH_STAGE/bin/dash_daemon" | grep -q '/system/bin/linker64'
-readelf -lW "$DASH_STAGE/bin/dash_ctl" | grep -q '/system/bin/linker64'
+grep -q 'ARM aarch64' <<< "$(file "$DASH_STAGE/bin/dash_daemon")"
+grep -q 'ARM aarch64' <<< "$(file "$DASH_STAGE/bin/dash_ctl")"
+grep -q '/system/bin/linker64' <<< "$(readelf -lW "$DASH_STAGE/bin/dash_daemon")"
+grep -q '/system/bin/linker64' <<< "$(readelf -lW "$DASH_STAGE/bin/dash_ctl")"
 
 for DASH_BINARY in "$DASH_STAGE/bin/dash_daemon" "$DASH_STAGE/bin/dash_ctl"; do
     DASH_LOAD_COUNT=0
@@ -230,17 +230,17 @@ DASH_ENTRIES="$(unzip -Z1 "$DASH_ZIP")"
 for DASH_REQUIRED in \
     module.prop customize.sh service.sh action.sh uninstall.sh skip_mount \
     app/DashEssential.apk bin/dash_daemon bin/dash_ctl; do
-    echo "$DASH_ENTRIES" | grep -Fxq "$DASH_REQUIRED" || {
+    grep -Fxq "$DASH_REQUIRED" <<< "$DASH_ENTRIES" || {
         echo "Missing module entry: $DASH_REQUIRED" >&2
         exit 1
     }
 done
 
-if echo "$DASH_ENTRIES" | grep -Eq '(^|/)system/'; then
+if grep -Eq '(^|/)system/' <<< "$DASH_ENTRIES"; then
     echo "Unexpected system overlay in the root module" >&2
     exit 1
 fi
-if echo "$DASH_ENTRIES" | grep -Eq '(^|/)(sepolicy\.rule|apply-sepolicy\.sh)$'; then
+if grep -Eq '(^|/)(sepolicy\.rule|apply-sepolicy\.sh)$' <<< "$DASH_ENTRIES"; then
     echo "Unexpected SELinux patch payload in the root module" >&2
     exit 1
 fi

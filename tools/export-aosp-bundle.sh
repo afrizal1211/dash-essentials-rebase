@@ -106,8 +106,8 @@ openssl x509 -in "$DASH_DESTINATION/prebuilt/DashEssential.x509.pem" \
 
 ANDROID_SDK_ROOT="$DASH_SDK_ROOT" bash "$DASH_ROOT/tools/check-platform-dex.sh" "$DASH_DESTINATION/prebuilt/DashEssential.apk"
 
-file "$DASH_DESTINATION/prebuilt/dash_daemon" | grep -q 'ARM aarch64'
-file "$DASH_DESTINATION/prebuilt/dash_ctl" | grep -q 'ARM aarch64'
+grep -q 'ARM aarch64' <<< "$(file "$DASH_DESTINATION/prebuilt/dash_daemon")"
+grep -q 'ARM aarch64' <<< "$(file "$DASH_DESTINATION/prebuilt/dash_ctl")"
 
 DASH_DAEMON_NEEDED="$(readelf -d "$DASH_DESTINATION/prebuilt/dash_daemon" \
     | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | LC_ALL=C sort)"
@@ -128,10 +128,8 @@ DASH_EXPECTED_CTL_NEEDED=$'libc.so\nlibdl.so'
 
 (
     cd "$DASH_DESTINATION"
-    find . -type f ! -name SHA256SUMS -print0 \
-        | LC_ALL=C sort -z \
-        | xargs -0 sha256sum \
-        > SHA256SUMS
+    DASH_CHECKSUM_LIST="$(find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)"
+    printf '%s\n' "$DASH_CHECKSUM_LIST" > SHA256SUMS
 )
 
 echo "AOSP_EXPORT=PASS"

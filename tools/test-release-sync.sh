@@ -48,14 +48,14 @@ DASH_EXPECTED_CODE="$(printf '%d%02d%02d' \
     exit 1
 }
 
-grep -Fq "const String dashVersionName = '$DASH_CARGO_VERSION';" \
-    "$DASH_ROOT/ui/flutter/lib/release_identity.dart" && \
-grep -Fq "const int dashVersionCode = $DASH_MODULE_CODE;" \
-    "$DASH_ROOT/ui/flutter/lib/release_identity.dart" && \
-grep -Fq "version: 'v\$dashVersionName'" "$DASH_MAIN" || {
+if ! grep -Fq "const String dashVersionName = '$DASH_CARGO_VERSION';" \
+    "$DASH_ROOT/ui/flutter/lib/release_identity.dart" \
+    || ! grep -Fq "const int dashVersionCode = $DASH_MODULE_CODE;" \
+    "$DASH_ROOT/ui/flutter/lib/release_identity.dart" \
+    || ! grep -Fq "version: 'v\$dashVersionName'" "$DASH_MAIN"; then
     echo "In-app release label is not synchronized" >&2
     exit 1
-}
+fi
 
 DASH_DAEMON_SOCKET="$(sed -n 's/^pub const SOCKET_NAME: &str = "\([^"]*\)";/\1/p' \
     "$DASH_DAEMON")"
@@ -80,6 +80,25 @@ grep -Fq "Some(\"$DASH_PROTOCOL\")" "$DASH_HOST" || {
     echo "App/daemon protocol mismatch" >&2
     exit 1
 }
+
+# The Flutter runtime is pinned in three places: the engine fetch script that
+# downloads it, the CI test job, and the module build workflow. A test job on a
+# different Flutter than the shipped build can pass while the release is broken,
+# so all three must name the same version.
+DASH_PINNED_FLUTTER="$(sed -n 's/^DASH_FLUTTER_VERSION="\([^"]*\)"$/\1/p' \
+    "$DASH_ROOT/tools/fetch-flutter-engine-prebuilt.sh")"
+[ -n "$DASH_PINNED_FLUTTER" ] || {
+    echo "Flutter version is not pinned in the engine fetch script" >&2
+    exit 1
+}
+for DASH_FLUTTER_USER in \
+    "$DASH_ROOT/.github/workflows/flutter-tests.yml" \
+    "$DASH_ROOT/.github/workflows/build-dash-essential-module.yml"; do
+    grep -Fq "DASH_FLUTTER_VERSION: \"$DASH_PINNED_FLUTTER\"" "$DASH_FLUTTER_USER" || {
+        echo "Flutter $DASH_PINNED_FLUTTER is not pinned in $DASH_FLUTTER_USER" >&2
+        exit 1
+    }
+done
 
 for DASH_PACKAGER in \
     "$DASH_ROOT/tools/build-kernelsu-next-module.sh" \

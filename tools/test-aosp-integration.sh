@@ -35,8 +35,7 @@ if grep -Eq 'certificate:[[:space:]]*"platform"|check_elf_files:[[:space:]]*fals
 fi
 
 grep -Fq 'PRODUCT_PACKAGES_DEBUG +=' "$DASH_AOSP/dash-essential.mk"
-if sed -n '/^PRODUCT_PACKAGES +=/,/^$/p' "$DASH_AOSP/dash-essential.mk" \
-    | grep -Fq 'dash_ctl'; then
+if grep -Fq 'dash_ctl' <<< "$(sed -n '/^PRODUCT_PACKAGES +=/,/^$/p' "$DASH_AOSP/dash-essential.mk")"; then
     echo "dash_ctl must not be installed in production user builds" >&2
     exit 1
 fi

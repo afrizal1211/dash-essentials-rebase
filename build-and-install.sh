@@ -3,11 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 UI="$ROOT/ui/flutter"
-MAIN="$UI/lib/main.dart"
 BACKEND_DART="$UI/lib/backend/dash_backend.dart"
-HOST_LIB="$ROOT/runtime/host-rust/src/lib.rs"
-HOST_BRIDGE="$ROOT/runtime/host-rust/src/backend_bridge.rs"
-DAEMON_LIB="$ROOT/runtime/daemon-rust/src/lib.rs"
 
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
 PKG="io.github.neeschal.dashessential"

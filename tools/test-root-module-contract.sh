@@ -20,8 +20,9 @@ done
     exit 1
 }
 
-if find "$DASH_MODULE" -maxdepth 1 -type f \
-    \( -name 'sepolicy.rule' -o -name 'apply-sepolicy.sh' \) | grep -q .; then
+DASH_FORBIDDEN_PAYLOAD="$(find "$DASH_MODULE" -maxdepth 1 -type f \
+    \( -name 'sepolicy.rule' -o -name 'apply-sepolicy.sh' \) -print -quit)"
+if [ -n "$DASH_FORBIDDEN_PAYLOAD" ]; then
     echo "Root module must not depend on app-to-root SELinux relaxation" >&2
     exit 1
 fi

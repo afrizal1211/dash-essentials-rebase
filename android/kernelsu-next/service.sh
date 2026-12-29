@@ -155,7 +155,7 @@ dash_kill_existing_daemons() {
 
 dash_resolve_app_uid() {
     DASH_PACKAGE_ENTRY="$(/system/bin/pm list packages -U "$DASH_PACKAGE" 2>/dev/null \
-        | sed -n "s/^package:$DASH_PACKAGE[[:space:]]*uid:\([0-9][0-9]*\).*$/\1/p" \
+        | sed -n "s/^package:${DASH_PACKAGE}[[:space:]]*uid:\([0-9][0-9]*\).*$/\1/p" \
         | head -n 1)"
     case "$DASH_PACKAGE_ENTRY" in
         ''|*[!0-9]*) ;;
